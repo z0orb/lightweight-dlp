@@ -1,6 +1,6 @@
 import pytest
 
-from ldlp.urls import MAX_URL_LENGTH, InvalidUrl, normalize
+from ldlp.urls import MAX_URL_LENGTH, InvalidUrl, normalize, site_name
 
 W = "https://www.youtube.com/watch?v="
 ID = "FUyIG3jXTwg"
@@ -145,3 +145,19 @@ def test_invalid_links(raw):
 def test_non_string_input_is_invalid():
     with pytest.raises(InvalidUrl):
         normalize(None)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("url", "name"),
+    [
+        ("https://www.youtube.com/watch?v=FUyIG3jXTwg", "YouTube"),
+        ("https://youtu.be/FUyIG3jXTwg", "YouTube"),
+        ("https://music.youtube.com/watch?v=FUyIG3jXTwg", "YouTube"),
+        ("https://www.example.org/a.mp3", "example.org"),
+        ("http://127.0.0.1:8080/tone.wav", "127.0.0.1"),
+        ("not a link", "the site"),
+        (None, "the site"),
+    ],
+)
+def test_site_name(url, name):
+    assert site_name(url) == name
