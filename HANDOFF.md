@@ -15,17 +15,71 @@ did, what it left open, and what the next session needs to know.
 
 | | |
 |---|---|
-| Last session | Session 1 — 2026-12-12 (planning, Phase 0, local-first spec change) |
-| Branch | `main`, clean, nothing unpushed (no remote configured yet) |
-| Phases done | Phase 0 |
-| **Next** | **Phase 1 — Link cleanup & probe API** → `docs/spec/phases/phase-1.md` |
-| How the tool runs | Not usable yet (placeholder page). Daily use will be Docker Desktop at `http://127.0.0.1:8000` from Phase 4 (ADR-0010) |
-| Dev environment | Windows 11, uv 0.13, Python 3.14.10 (uv-managed, outside AppData), Deno 2.9.9, ffmpeg 9.1, Docker Desktop installed (not used yet) |
-| Blockers | None. Restart the Claude desktop app once so it picks up the new PATH entries for Deno and ffmpeg |
+| Last session | Session 2 — 2026-12-12 (GitHub repo + license, Phase 1) |
+| Branch | `main`, clean, pushed to `origin` (`git@github.com:z0orb/lightweight-dlp.git`) |
+| Repository | <https://github.com/z0orb/lightweight-dlp> — public, MIT license |
+| Phases done | Phase 0, Phase 1 |
+| **Next** | **Phase 2 — Job engine, progress streaming & file delivery** → `docs/spec/phases/phase-2.md` |
+| How the tool runs | No UI yet. `POST /api/probe` works on the dev server (`uv run python -m ldlp serve`). Daily use will be Docker Desktop at `http://127.0.0.1:8000` from Phase 4 (ADR-0010) |
+| Dev environment | Windows 11, uv 0.13, Python 3.14.10 (uv-managed, outside AppData), Deno 2.9.9, ffmpeg 9.1 (both on PATH now), yt-dlp 2026.12.06, Docker Desktop installed (not used yet) |
+| Blockers | None |
 
 ---
 
 ## Sessions (newest first)
+
+### Session 2 — 2026-12-12 — GitHub repository, license, Phase 1
+
+**Goal:** publish the repo on GitHub (public, open-source license), then build Phase 1 (link cleanup
+and probe API).
+
+**What was done**
+1. **GitHub.** No `lightweight-dlp` repo existed, so created `z0orb/lightweight-dlp` (public) and
+   pushed `main`. Added the **MIT** license (`LICENSE`, `license` in `pyproject.toml`, README section);
+   GitHub detects it as MIT.
+2. **Commit e-mail.** The local commits used the owner's personal Gmail, while their other public
+   repos commit with the GitHub noreply address. Before the first push, all 10 existing commits were
+   rewritten (`git filter-branch`, dates kept) to `z0orb <131649028+z0orb@users.noreply.github.com>`,
+   and the repo's local `user.email` is set to that address. All hashes from Session 1 changed.
+3. **Phase 1 built** on `phase/1-probe`, merged with `--no-ff`:
+   - `urls.py` — link cleanup (59 table-driven tests).
+   - `ytdlp/base.py` (base params, collecting logger), `ytdlp/errors.py` (message/exception → error
+     code), `ytdlp/formats.py` (option lists, sizes, best via yt-dlp's selector, languages, per-container
+     video sizes), `ytdlp/probe.py` (thread pool, LRU 32 + TTL cache, in-flight dedupe as a shared
+     task, `busy` limit), `web/api.py` (`POST /api/probe`).
+   - `scripts/record_fixture.py` + 5 fixtures; contract, service and API tests; a `-m live` test.
+   - Specs updated where the build added detail (`lang`, `alt`, `size: null`, new error codes).
+   - Acceptance records and deviations: `docs/progress.md` → Phase 1.
+
+**Commits:** `926a88d` chore: add mit license · `408aeb0` feat(urls): add youtube link normalization ·
+`9a35336` test(urls): cover link normalization cases · `ba06159` feat(ytdlp): add base params and logger
+adapter · `456971e` feat(ytdlp): map yt-dlp errors to api error codes · `392c949` test(probe): add
+fixture recorder and recorded fixtures · `14d1ac4` feat(probe): build audio and video options with size
+estimates · `8c722ea` feat(probe): add probe service with cache · `20a1d1b` feat(api): add probe
+endpoint · `e520486` docs(spec): record probe response details from phase 1 · `717a1f1` docs: record
+phase 1 results · `583064c` merge · plus this handoff commit.
+
+**Decisions by the user:** repo name `lightweight-dlp`, public, open-source license (MIT picked as the
+standard permissive choice; it matches yt-dlp's Unlicense and Starlette/uvicorn's BSD).
+
+**Gotchas found**
+- **Probe time is mostly Deno** (~2–2.5 s of ~4.5 s). yt-dlp-ejs ships its preprocessed-player cache
+  disabled, so nothing is cached between probes; the `cachedir` stays empty. The live check passed
+  5 of 6 runs (4.06–4.93 s), one run went over 5 s on network variance.
+- `YoutubeDL.process_ie_result` raises `ExtractorError` directly (only `extract_info` wraps errors in
+  `DownloadError`) — handle both.
+- Direct-file fixtures can carry cookies from the site (`formats[].cookies`); the recorder strips them.
+- Building a `YoutubeDL` costs ~65 ms (~0.4 s the first time); `formats.py` keeps one per thread for
+  sorting/selection and swaps `format_sort` around each sort.
+- `tests/conftest.py` is importable from tests (`from conftest import load_fixture`).
+
+**Left open**
+- Live-probe margin is thin on this PC (see above); re-measure in the container in Phase 4.
+- Not done: nothing else in Phase 1's scope.
+
+**Next session:** open a session in `C:\Projects\Lightweight-dlp\lightweight-dlp` and prompt
+*"Implement Phase 2 per docs/spec/phases/phase-2.md"*. Read the Phase 1 notes in `docs/progress.md`
+first (option tables in `formats.py`, `ProbeService.get_info`, `options.lang`).
 
 ### Session 1 — 2026-12-12 — Planning, Phase 0, local-first spec change
 
