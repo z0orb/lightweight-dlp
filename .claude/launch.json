@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "ldlp-dev",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": ["run", "python", "-m", "ldlp", "serve", "--reload"],
+      "port": 8000
+    }
+  ]
+}

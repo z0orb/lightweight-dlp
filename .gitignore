@@ -29,3 +29,6 @@ data/
 *.swp
 .DS_Store
 Thumbs.db
+
+# Claude Code local settings (launch.json is shared and committed)
+.claude/settings.local.json
