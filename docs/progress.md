@@ -2,17 +2,22 @@
 
 One phase = one session. Update this file at the end of every phase.
 
-| Phase | Title | Status | Tag |
-|---|---|---|---|
-| 0 | Foundation & specs | Done (ffmpeg/Deno install pending) | — |
-| 1 | Link cleanup & probe API | Not started | — |
-| 2 | Job engine, progress streaming & file delivery | Not started | — |
-| 3 | Primary-flow UI (MVP) | Not started | `v0.1.0` |
-| 4 | Access control & hardening | Not started | — |
-| 5 | Container & VPS deployment | Not started | `v0.2.0` |
-| 6 | YouTube resilience & yt-dlp maintenance | Not started | — |
-| 7 | Advanced options (full yt-dlp coverage) | Not started | — |
-| 8 | Playlists, multi-file delivery & polish | Not started | `v1.0.0` |
+Phases run in two tracks (ADR-0010). The **local track** (0–7) is done now, in order; the tool runs in
+Docker Desktop on the owner's PC at `http://127.0.0.1:8000`. The **VPS track** (8–9) runs when the
+VPS is bought, any time after Phase 4.
+
+| Phase | Title | Track | Status | Tag |
+|---|---|---|---|---|
+| 0 | Foundation & specs | Local | **Done** | — |
+| 1 | Link cleanup & probe API | Local | Next | — |
+| 2 | Job engine, progress streaming & file delivery | Local | Not started | — |
+| 3 | Primary-flow UI (MVP) | Local | Not started | `v0.1.0` |
+| 4 | Container & local deployment | Local | Not started | `v0.2.0` |
+| 5 | YouTube resilience & yt-dlp maintenance | Local | Not started | — |
+| 6 | Advanced options (full yt-dlp coverage) | Local | Not started | — |
+| 7 | Playlists, multi-file delivery & polish | Local | Not started | `v1.0.0` |
+| 8 | Access control & hardening | VPS | Waiting for VPS | — |
+| 9 | VPS deployment | VPS | Waiting for VPS | next minor |
 
 ## Starting a phase session
 
@@ -22,6 +27,18 @@ Open a session with `lightweight-dlp/` as the working directory and prompt:
 
 ## Log
 
+### Spec change — local-first in Docker, phases renumbered (2026-12-12, after Phase 0)
+
+Until the VPS is bought, the tool runs locally, in Docker Desktop, to keep the PC tidy (ADR-0010).
+
+- New **Phase 4 — Container & local deployment**, built from the container part of the old VPS phase.
+  The memory budgets are now measured there, under the same limits the VPS will have.
+- Login and VPS deployment became the **VPS track** (Phases 8–9). Login is controlled by `LDLP_AUTH`
+  (local compose sets `off`), because inside a container the app always listens on `0.0.0.0`.
+- A local safety baseline (`Host` allow-list, `Origin` check, JSON-only API `POST`s) moved into Phase 3.
+- Mapping from the originally approved plan: 0–3 unchanged · new 4 · old 6→5 · old 7→6 · old 8→7 ·
+  old 4→8 · old 5→9.
+
 ### Phase 0 — Foundation & specs (2026-12-12)
 
 **Acceptance**
@@ -29,9 +46,8 @@ Open a session with `lightweight-dlp/` as the working directory and prompt:
 - [x] `uv run ruff check` / `uv run ruff format --check` — clean.
 - [x] `uv run python -m ldlp serve` serves the placeholder page; `/healthz` → `{"status":"ok"}`.
 - [x] yt-dlp imports: **2026.12.06** (with yt-dlp-ejs 0.9.0) on Python **3.14.10**.
-- [ ] `deno --version` / `ffmpeg -version` — **not installed yet** on the dev machine. Needed from
-      Phase 1 (Deno for YouTube extraction) and Phase 2 (ffmpeg). Install with
-      `winget install DenoLand.Deno` and `winget install Gyan.FFmpeg`, then open a new terminal.
+- [x] Deno **2.9.9** and ffmpeg/ffprobe **9.1** (gyan.dev full build) installed via winget; yt-dlp's
+      debug header reports `JS runtimes: deno-2.9.9` and `exe versions: ffmpeg 9.1…, ffprobe 9.1…`.
 - [x] Commit hook: 12/12 cases behave as expected (rejects `update stuff`, AI attribution, trailing
       period, > 72 chars; accepts conventional subjects, `CLAUDE.md` mentions, merge commits).
 
@@ -46,6 +62,10 @@ ruff 0.17.7 · httpx2 2.18.1.
   can check the UI in the built-in browser.
 
 **Notes for the next phase**
+- **PATH:** winget added Deno and ffmpeg to the *user* PATH as package folders
+  (`%LOCALAPPDATA%\Microsoft\WinGet\Packages\DenoLand.Deno_…` and
+  `…\Gyan.FFmpeg_…\ffmpeg-9.1-full_build\bin`). Shells and apps started before the install don't see
+  them yet; restart the Claude desktop app (or the terminal) before Phase 1.
 - **Windows dev environment quirk:** inside the Claude desktop app, uv-managed Pythons installed under
   `%APPDATA%` get a broken minor-version junction (the app keeps its own private copy of AppData).
   Python 3.14 is therefore installed with `UV_PYTHON_INSTALL_DIR=%USERPROFILE%\.local\share\uv\python`.
