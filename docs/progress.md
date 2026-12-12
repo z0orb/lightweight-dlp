@@ -9,8 +9,8 @@ VPS is bought, any time after Phase 4.
 | Phase | Title | Track | Status | Tag |
 |---|---|---|---|---|
 | 0 | Foundation & specs | Local | **Done** | — |
-| 1 | Link cleanup & probe API | Local | Next | — |
-| 2 | Job engine, progress streaming & file delivery | Local | Not started | — |
+| 1 | Link cleanup & probe API | Local | **Done** | — |
+| 2 | Job engine, progress streaming & file delivery | Local | Next | — |
 | 3 | Primary-flow UI (MVP) | Local | Not started | `v0.1.0` |
 | 4 | Container & local deployment | Local | Not started | `v0.2.0` |
 | 5 | YouTube resilience & yt-dlp maintenance | Local | Not started | — |
@@ -26,6 +26,63 @@ Open a session with `lightweight-dlp/` as the working directory and prompt:
 > Implement Phase N per docs/spec/phases/phase-N.md
 
 ## Log
+
+### Phase 1 — Link cleanup & probe API (2026-12-12)
+
+**Acceptance**
+- [x] Link cleanup: 59 table-driven cases in `tests/unit/test_urls.py` (36 valid forms + 18 invalid
+      inputs + detail tests), including the spec example →
+      `https://www.youtube.com/watch?v=FUyIG3jXTwg` with hint `RDFUyIG3jXTwg`, `is_mix: true`.
+- [x] Every YouTube fixture has exactly one `best` audio option, and it equals yt-dlp's own
+      `-f bestaudio` choice recorded independently at fixture time (`251`, `251-21`, `251`).
+- [x] Every option has a `size`; `size_estimated` is `false` exactly when yt-dlp gave a real
+      `filesize` (original streams) or all merged parts have one (video), `true` for conversions.
+      Exception, documented in `02-api.md`: `size: null` when there is neither a size nor a duration
+      (the direct-file fixture).
+- [x] Response size: 2.9 KB for the music video over HTTP; 5.4 KB for the worst case (22 audio
+      languages, 8 resolutions). Tested < 8 KB for all YouTube fixtures.
+- [x] Error codes: 26 real-world yt-dlp messages map to every extraction code (`unsupported`,
+      `unavailable`, `private`, `age_restricted`, `bot_check`, `not_started`, `geo_blocked`,
+      `network`, `too_large`, `disk_full`, fallback `internal`); exception types
+      (`GeoRestrictedError`, `UnsupportedError`, `UserNotLive`) are mapped first.
+- [~] Live check (`uv run pytest -m live`): cold probe **4.06–4.93 s** in 5 of 6 runs; one run went
+      over 5 s (network variance). Cached repeat **0.1–0.2 ms** in-process, **3–4 ms** over HTTP.
+      A cold *server's* first probe took 5.5 s (yt-dlp warm-up on top of the extraction).
+- [x] `uv run ruff check`, `uv run ruff format --check`, `uv run pytest` — 214 passed.
+
+**Fixtures** (`tests/fixtures/*.info.json`, recorded with `scripts/record_fixture.py` on yt-dlp
+2026.12.06): `youtube_music` (FUyIG3jXTwg), `youtube_multilang` (q6fgVVmdpgY, 22 audio languages,
+DRC variants, up to 2160p), `youtube_short`, `youtube_upcoming` (scheduled stream, no formats),
+`generic_direct` (Wikimedia `Example.ogg`). Stream URLs, headers, fragments and cookies are stripped.
+
+**Deviations from the spec** (all written back into `01-architecture.md` / `02-api.md`)
+- Probe request takes an optional `lang`; the response adds `lang`, and `languages` entries are
+  `{code, label, original}`. Audio rows are built for one language at a time, so a 22-language video
+  stays small; switching language is answered from the cache.
+- Video rows carry `alt` (size/codecs for MKV and WebM, `null` where WebM has no VP9) so the
+  container picker can show the right size without another request.
+- New error codes: `bad_request` (400), `busy` (503 + `Retry-After`), `playlist_unsupported` (422,
+  until Phase 7). Error bodies may carry `detail` (raw yt-dlp message, ≤ 500 chars).
+- `v:best:<ext>` for files whose codecs yt-dlp doesn't know (direct links).
+- Base params add `socket_timeout=20`; probes add `extract_flat="in_playlist"`.
+- Conversion bitrates for AAC/Vorbis (160) and Opus (128) are fixed in `formats.CONVERSIONS`.
+
+**Notes for the next phase**
+- `ProbeService.get_info(probe_id)` returns the cached, sanitized info dict for
+  `download_with_info_file` (ADR-0003); `None` means expired → `preparing` stage.
+- `formats.CONVERSIONS`, `VIDEO_FORMAT`, `VIDEO_FORMAT_WEBM` and `VIDEO_SORT` are the tables
+  `params.py` should map option IDs from, so estimates and downloads agree. `a:orig:<id>` can use
+  `FFmpegExtractAudio(preferredcodec="best")` (keeps the source codec, also for unknown direct files).
+- Multi-language jobs need `options.lang` → `bestaudio[language=<lang>]` for conversions and video.
+- **Probe time is dominated by Deno** (~2–2.5 s of each ~4.5 s probe on this PC): yt-dlp ships its
+  preprocessed-player cache disabled (`_ENABLE_PREPROCESSED_PLAYER_CACHE = False` in yt-dlp-ejs),
+  so every probe re-solves the player JS. Re-measure in the Linux container (Phase 4); options such
+  as player-client tuning belong to Phase 5.
+- Option building costs 40–160 ms of CPU per new video (sorting up to 200 formats three times); the
+  first build in a thread also creates its helper `YoutubeDL` (~0.4 s). Watch this on the 1 vCPU
+  profile in Phase 4.
+- The cache keeps the full info dict (up to ~140 KB per video, LRU 32) — part of the NFR-P1 budget
+  to measure in Phase 4.
 
 ### Spec change — local-first in Docker, phases renumbered (2026-12-12, after Phase 0)
 

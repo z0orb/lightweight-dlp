@@ -123,22 +123,29 @@ Option IDs are opaque to the client; `formats.py` builds them and `params.py` ma
 **Size estimates**
 - Original streams: `filesize`, else `filesize_approx`, else `abr × duration / 8` (estimated).
 - Converted audio: target bitrate × duration / 8. MP3 V0 ≈ 245 kbps. WAV exact at 1411 kbps
-  (44.1 kHz/16-bit/stereo). FLAC ≈ 55 % of WAV.
-- Video: sum of the sizes of the formats yt-dlp's own selector picks for that row.
+  (44.1 kHz/16-bit/stereo). FLAC ≈ 55 % of WAV. AAC (M4A) and Vorbis 160 kbps, Opus 128 kbps — Phase 2
+  passes these same bitrates to the encoder so estimate and result stay in step
+  (`formats.CONVERSIONS` is the single table).
+- Video: sum of the sizes of the formats yt-dlp's own selector picks for that row, per container:
+  MP4 sorts `res,fps,vcodec:h264,acodec:m4a`, MKV uses yt-dlp's default order, WebM requires
+  VP9/AV1 + Opus/Vorbis (`formats.VIDEO_FORMAT*`, `formats.VIDEO_SORT`).
+- Unknown (no file size and no duration, e.g. some direct links): `size: null`.
 - Cover art (~100 KB) is not counted.
 
 **Selection rules**
 - "Best" = the format yt-dlp would choose for `bestaudio`, evaluated with `YoutubeDL.build_format_selector`.
 - YouTube `-drc` (dynamic range compressed) audio variants are hidden.
-- Several audio languages → a language picker appears, defaulting to the original-language track.
+- Several audio languages → a language picker appears, defaulting to the language of yt-dlp's
+  `bestaudio` pick (the original track). Options for another language come from the cached info.
 - Generic (non-YouTube) sites get a best-effort list (often a single format).
 
 ## yt-dlp base parameters (`ytdlp/base.py`)
 
 `quiet`, `noprogress`, `no_color`, custom `logger`, `cachedir=<data>/cache`, `windowsfilenames=True`,
 `noplaylist=True` (unless a playlist is requested), `proxy` and `cookiefile` from settings,
-`max_filesize` from config, JS runtime configuration (Deno by default). Output template and paths are
-always set by the server.
+`max_filesize` from config, `socket_timeout=20`, JS runtime configuration (Deno by default). Output
+template and paths are always set by the server. Probes also set `extract_flat="in_playlist"` so a
+playlist result comes back cheaply (Phase 1 rejects it; Phase 7 lists it).
 
 ## Configuration (`LDLP_*` environment variables)
 
