@@ -10,8 +10,8 @@ VPS is bought, any time after Phase 4.
 |---|---|---|---|---|
 | 0 | Foundation & specs | Local | **Done** | — |
 | 1 | Link cleanup & probe API | Local | **Done** | — |
-| 2 | Job engine, progress streaming & file delivery | Local | Next | — |
-| 3 | Primary-flow UI (MVP) | Local | Not started | `v0.1.0` |
+| 2 | Job engine, progress streaming & file delivery | Local | **Done** | — |
+| 3 | Primary-flow UI (MVP) | Local | Next | `v0.1.0` |
 | 4 | Container & local deployment | Local | Not started | `v0.2.0` |
 | 5 | YouTube resilience & yt-dlp maintenance | Local | Not started | — |
 | 6 | Advanced options (full yt-dlp coverage) | Local | Not started | — |
@@ -26,6 +26,82 @@ Open a session with `lightweight-dlp/` as the working directory and prompt:
 > Implement Phase N per docs/spec/phases/phase-N.md
 
 ## Log
+
+### Phase 2 — Job engine, progress streaming & file delivery (2026-12-12)
+
+**Acceptance**
+- [x] Offline integration test (`uv run pytest -m integration`, `tests/integration/test_jobs_offline.py`):
+      ffmpeg makes a 5 s tone (`Tönë 5s.wav`), a local `http.server` serves it, and an `a:mp3:320`
+      job runs through yt-dlp's generic extractor. SSE yields `queued → downloading → processing →
+      ready`; the file is a valid MP3 (ffprobe: mp3, 320 kb/s, 5.0 s, ID3 tags) with
+      `Content-Disposition: attachment; filename="Tone 5s.mp3"; filename*=UTF-8''T%C3%B6n%C3%AB%205s.mp3`;
+      `delivered` follows on the same stream; the janitor removes the folder after the (shortened)
+      grace period.
+- [x] Cancel on native Windows: during a (throttled) download the worker is gone in **0.18–0.24 s**;
+      during the MP3 conversion of a 30-minute file the worker **and its `ffmpeg.exe`** are gone in
+      **0.25–0.30 s** (3 runs each); no `ffmpeg.exe` left afterwards; state `cancelled`; folder
+      removed. The POSIX path (SIGTERM to the process group → SIGKILL after 3 s → SIGKILL for
+      stragglers; plain `kill` before the worker's `setsid`) is unit-tested with mocks; the container
+      check is Phase 4.
+- [x] Worker crash (`os._exit(1)` in a real child process) → job `error` (`internal`, "exit code
+      1"); `/healthz` stays OK.
+- [x] No second extraction: a unit test with a fake `YoutubeDL` asserts
+      `download_with_info_file(<job>/info.json)` and no `extract_info`; the offline and live tests
+      count one extraction per video (the probe's) and no "Extracting URL" line in the job log.
+- [x] `Last-Event-ID` replays only the newer events; a reconnect after the end gets `204`.
+- [x] `MAX_CONCURRENT_JOBS=1`: the second job reports `state: queued, position: 1`
+      ("Waiting in line (1 ahead)"), and moves up when a job ahead leaves.
+- [x] `params.py` unit tests for every family: `a:orig` (remux, extensions), `a:<codec>` (all 9
+      conversions, bitrates equal to the size estimates), `v:<h>:<c>` (MP4/MKV/WebM), `v:best`,
+      language fallback, embedding defaults, paths forced into the job folder.
+- [x] `uv run ruff check`, `uv run ruff format --check`, `uv run pytest` — 439 passed
+      (+ 4 integration, + 2 live).
+- Live check (`-m live`, beyond the criteria): FUyIG3jXTwg `a:orig:251` ready in 6.0 s (Opus with
+  cover art + tags), `a:mp3:320` in 8.1 s (ID3 APIC + TIT2), `v:144:mp4` in 4.7 s (160 + 140
+  merged, H.264 + AAC); one extraction for all three. Each includes ~2.5 s of yt-dlp import in the
+  spawned worker (Windows only).
+
+**Deviations from the spec** (written back into `01-architecture.md`, `02-api.md`, ADR-0003)
+- `ytdlp/download.py` holds the yt-dlp side of a job (ADR-0009); `jobs/worker.py` is process
+  plumbing and imports yt-dlp only inside `main()` (a spawned child can unpickle its spec cheaply;
+  the forkserver preloads `ldlp.ytdlp.download`). `web/delivery.py` is the file response.
+- An explicit FIFO waiting line instead of `asyncio.Semaphore`: it gives each job its `position`
+  and lets a queued job be cancelled.
+- The reader thread waits on the pipe **and** the process sentinel. On Windows the server holds a
+  duplicate of the worker's pipe handle until the child has unpickled it, so a worker killed while
+  starting never sent EOF (found by the queue test, which hung).
+- An expired `probe_id` gets `404 probe_expired`; `preparing` is used by jobs from a bare `url`
+  (the worker extracts). ADR-0003 has a note.
+- Events: `state` on every state change, `stage` when the label changes, `ready`/`delivered`/
+  `error`/`cancelled` after their `state`; consecutive `progress` events are kept as one in the
+  buffer; the stream ends after the final event and a reconnect then gets `204`.
+- New error codes `not_found` (404), `not_ready` (409), `expired` (410).
+- File endpoint: whole file only (`Accept-Ranges: none`), `HEAD` doesn't count as delivered, the
+  file can be fetched again during the 2-minute grace.
+- Embedding defaults: audio on, video off (on request); WAV and WebM never get cover art.
+- Output template `%(title,id).120B.%(ext)s`; `suggested_name` is `null` for `url` jobs.
+- `DELETE` on a `ready` job discards it as `cancelled`.
+
+**Notes for the next phase**
+- UI wiring: `showSaveFilePicker()` → `POST /api/jobs` → `EventSource(events_url)`. Close the
+  `EventSource` on `delivered`, `error`, `cancelled` or `state: expired` (the server ends the
+  stream; a reconnect gets `204` anyway). `stage.label` is ready-to-show text; `progress.pct: null`
+  means an indeterminate bar (all of `processing`).
+- Chromium path: `fetch(file_url)` → the server emits `delivered` once it has sent the last byte;
+  the page shows "Download complete" when its own write has finished, then sends `DELETE`.
+- The save-dialog name comes from the probe (title + option extension); `suggested_name` is only a
+  hint and is `null` for `url` jobs.
+- The job endpoints have no Host/Origin checks yet: that baseline is Phase 3 scope.
+- Native Windows dev: each worker spends ~2.5 s importing yt-dlp (spawn); the Linux forkserver
+  avoids it. Measure job start latency in the container in Phase 4.
+- yt-dlp's `download_with_info_file` retries once from the page URL when a download from the saved
+  info fails (also after an ffmpeg error), shown as a warning in the job log. Revisit in Phase 5 if
+  it doubles work on persistent failures.
+- The app's own loggers (`ldlp.*`) aren't configured: `serve` sets up only uvicorn's, so the job
+  and probe INFO lines (created, worker started, ready, failed) don't show. Wire `LDLP_LOG_LEVEL`
+  to the `ldlp` logger (Phase 3 or 4).
+- Test helpers: `tests/unit/fake_workers.py` (real child processes without yt-dlp),
+  `tests/integration/e2e.py` (real server in a thread + SSE reader), `conftest.pid_alive`.
 
 ### Phase 1 — Link cleanup & probe API (2026-12-12)
 

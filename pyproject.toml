@@ -45,6 +45,8 @@ select = [
   "S101",  # assert is how pytest works
   "S105",  # fake secrets in tests
   "S106",
+  "ASYNC109",  # polling helpers with a timeout are fine in tests
+  "ASYNC110",
 ]
 
 [tool.pytest.ini_options]

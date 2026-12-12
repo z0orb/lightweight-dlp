@@ -9,6 +9,13 @@ from ldlp.app import create_app
 from ldlp.config import Settings
 from ldlp.ytdlp.probe import ProbeService
 
+
+@pytest.fixture(autouse=True)
+def _isolated_data_dir(tmp_path, monkeypatch):
+    """The app's lifespan sweeps <data>/jobs; keep it away from the repo's own data folder."""
+    monkeypatch.chdir(tmp_path)
+
+
 URL = "https://www.youtube.com/watch?v=FUyIG3jXTwg&list=RDFUyIG3jXTwg&index=3"
 
 

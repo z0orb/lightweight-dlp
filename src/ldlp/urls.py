@@ -96,6 +96,15 @@ def normalize(url: str) -> NormalizedUrl:
     return NormalizedUrl(canonical=text, site=host.removeprefix("www."))
 
 
+def site_name(url: str | None) -> str:
+    """A short name for the site of a link, for texts like "Downloading from YouTube"."""
+    try:
+        site = normalize(url or "").site
+    except InvalidUrl:
+        return "the site"
+    return "YouTube" if site == "youtube" else site
+
+
 def _looks_like_youtube(text: str) -> bool:
     host = text.split("/", 1)[0].split("?", 1)[0].lower()
     return host in _YOUTUBE_HOSTS or host in _SHORT_HOSTS

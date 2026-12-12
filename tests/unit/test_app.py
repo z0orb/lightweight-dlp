@@ -1,7 +1,14 @@
+import pytest
 from starlette.testclient import TestClient
 
 from ldlp.app import create_app
 from ldlp.config import Settings
+
+
+@pytest.fixture(autouse=True)
+def _isolated_data_dir(tmp_path, monkeypatch):
+    """The app's lifespan sweeps <data>/jobs; keep it away from the repo's own data folder."""
+    monkeypatch.chdir(tmp_path)
 
 
 def make_client() -> TestClient:
