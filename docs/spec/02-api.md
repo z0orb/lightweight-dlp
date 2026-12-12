@@ -88,51 +88,93 @@ Response `200`:
 Request:
 ```json
 { "probe_id": "p_9f2c…", "option_id": "a:orig:251",
-  "options": { "embed_meta": true, "embed_thumb": true } }
+  "options": { "embed_meta": true, "embed_thumb": true, "lang": "de" } }
 ```
-`url` may be sent instead of `probe_id` (forces a fresh extraction). Phase 6 adds `trim`,
-`sponsorblock`, `filename_tpl`, `argv`; Phase 7 adds `items`.
+- Send either `probe_id` (the download reuses the probe's info, no second extraction) or `url`
+  (cleaned like a probe link; the worker extracts first and the job shows a `preparing` stage).
+- `option_id` must be one the video has: an `a:orig:<id>` format that exists, a conversion from
+  the table, a `v:<height>:<container>` height that exists, or the file's own `v:best:<ext>`.
+- `options` (all optional): `embed_meta` / `embed_thumb` (booleans; default `true` for audio,
+  `false` for video; cover art is skipped where the container can't hold it: WAV, WebM) and `lang`
+  (an audio language code from the probe, used by converted audio and video rows; falls back to the
+  default track if missing). Unknown keys are `invalid_option`. Phase 6 adds `trim`,
+  `sponsorblock`, `filename_tpl`, `argv`; Phase 7 adds `items`.
 
 Response `202`:
 ```json
 { "job_id": "j_Qm9…", "events_url": "/api/jobs/j_Qm9…/events",
   "file_url": "/api/jobs/j_Qm9…/file", "suggested_name": "Song title.opus" }
 ```
+`suggested_name` is yt-dlp's output template (`%(title,id).120B.%(ext)s`, valid on Windows)
+evaluated for the expected extension; `null` for `url` jobs (the title isn't known yet). The `ready`
+event's `filename` is the authoritative name.
 
-Errors: `404 probe_expired` (client re-probes), `422 invalid_option`, `507 disk_full`.
+Errors: `400 bad_request` (neither or both of `probe_id`/`url`, malformed values), `400
+invalid_url`, `422 playlist_unsupported`, `404 probe_expired` (client re-probes),
+`422 invalid_option`, `507 disk_full` (below `MIN_FREE_DISK`).
 
 ### `GET /api/jobs/{id}` (Phase 2)
-Snapshot: `{job_id, state, stage, progress:{pct,bytes,total,speed,eta}, position, filename, size, error}`.
+Snapshot:
+```json
+{ "job_id": "j_Qm9…", "state": "downloading",
+  "stage": { "stage": "downloading", "label": "Downloading from YouTube" },
+  "progress": { "pct": 42.1, "bytes": 1720000, "total": 4089012, "speed": 1250000, "eta": 2 },
+  "position": null, "filename": null, "size": null, "error": null }
+```
+`progress` is set only while downloading; `position` only while queued; `error` has the shape of
+an error body. Unknown or forgotten jobs (records are kept 1 h after the end): `404 not_found`.
 
 ### `GET /api/jobs/{id}/events` (Phase 2) — Server-Sent Events
 
-`Content-Type: text/event-stream`, `Cache-Control: no-cache`. Each event has an increasing `id:`;
-a reconnect with `Last-Event-ID` replays missed events from the job's ring buffer (last 500 events).
+`Content-Type: text/event-stream`, `Cache-Control: no-cache`. Each event has an increasing `id:`.
+A new connection gets every buffered event; a reconnect with `Last-Event-ID` gets only the newer
+ones (the job keeps its last 500 events; consecutive `progress` events are kept as one, the latest).
 A `: ping` comment is sent every 15 s. Progress events are throttled to ≤ 4 per second.
 
 | Event | Data |
 |---|---|
-| `state` | `{ "state": "queued", "position": 1 }` |
-| `stage` | `{ "stage": "downloading", "label": "Downloading from YouTube" }` |
+| `state` | `{ "state": "queued", "position": 1 }` — on every state change; `position` only for `queued` |
+| `stage` | `{ "stage": "downloading", "label": "Downloading from YouTube" }` — when the stage or its label changes |
 | `progress` | `{ "stage": "downloading", "pct": 42.1, "bytes": 1720000, "total": 4089012, "speed": 1250000, "eta": 2 }` |
 | `log` | `{ "level": "info", "msg": "[youtube] FUyIG3jXTwg: Downloading webpage", "ts": 1765540000.12 }` |
 | `ready` | `{ "filename": "Song title.opus", "size": 4120000, "file_url": "/api/jobs/…/file" }` |
 | `delivered` | `{}` |
-| `error` | `{ "code": "network", "message": "…", "hint": "…" }` |
+| `error` | `{ "code": "network", "message": "…", "hint": "…", "detail": "…" }` |
 | `cancelled` | `{}` |
 
-Stage values: `queued`, `preparing`, `downloading`, `processing`, `ready`. The `label` is the
-user-facing text (see `03-ux.md`), e.g. "Converting to MP3", "Adding cover art & tags".
+- `ready`, `delivered`, `error` and `cancelled` follow the `state` event of the same name.
+  `expired` is only a `state`.
+- Stage values: `queued`, `preparing`, `downloading`, `processing`, `ready`. Labels (see
+  `03-ux.md`): "Starting" / "Waiting in line (N ahead)", "Getting video info", "Downloading from
+  YouTube" (the site's name for other sites), "Converting to MP3" / "Extracting the audio" /
+  "Merging video and audio" / "Adding cover art & tags" / "Adding tags", "Ready".
+- `position`: 1 = next in line. The first `queued` event has `position: 0` when a slot is free and
+  the job starts at once.
+- `progress`: `pct`, `total` and `eta` are `null` when the size is unknown. For a video it covers
+  both downloaded parts (video, then audio) as one bar. `processing` has no progress (ffmpeg doesn't
+  report it): the UI shows an indeterminate bar.
+- `log` lines have the job folder removed from paths.
+- The stream ends after the job's final event (`delivered`, `error`, `cancelled`, or the `expired`
+  state). A reconnect after that gets `204 No Content`, which makes `EventSource` stop reconnecting.
 
 ### `GET /api/jobs/{id}/file` (Phase 2)
 Streams the finished file: `Content-Disposition: attachment; filename="<ascii fallback>";
-filename*=UTF-8''<percent-encoded>` (RFC 6266 / RFC 5987), `Content-Length`, `Content-Type` by extension.
-Emits `delivered` on the job's event stream when the last byte is written. `409` if not ready,
-`410` if expired.
+filename*=UTF-8''<percent-encoded>` (RFC 6266 / RFC 5987), `Content-Length`, `Content-Type` by
+extension, `Cache-Control: no-store`, `Accept-Ranges: none` (whole file only, so a partial fetch
+can't count as delivered). Emits `delivered` on the job's event stream once the last byte has been
+handed to the connection and the client is still there; `HEAD` doesn't count. The file stays
+available for a 2-minute grace after delivery (a browser retry works). `409 not_ready` while the
+job is queued or running, `410 expired` once the file is gone (expired, cancelled, failed, or
+deleted after delivery).
 
 ### `DELETE /api/jobs/{id}` (Phase 2)
-Cancels a running/queued job (kills the worker's process group: SIGTERM, SIGKILL after 3 s) or
-discards a finished one. Deletes the job folder. `204`.
+- Queued: leaves the line (the jobs behind it move up).
+- Running: kills the worker together with its ffmpeg/Deno children: SIGTERM to its process group,
+  SIGKILL after 3 s (POSIX, the container); `taskkill /T /F` (native Windows dev). Answers once
+  the worker is gone.
+- Ready: the file is discarded.
+- These three end in state `cancelled` (+ `cancelled` event). A job already in an end state keeps
+  it. The job folder is deleted in every case. `204`; `404 not_found` for an unknown job.
 
 ### Later phases
 | Endpoint | Phase |
@@ -162,5 +204,8 @@ discards a finished one. Deletes the job folder. `204`.
 | `busy` | 503 | The server is busy getting other videos. | Try again in a moment. |
 | `probe_expired` | 404 | The video info has expired. | The page fetches it again automatically. |
 | `invalid_option` | 422 | That option isn't allowed. | See the reason next to the option. |
+| `not_found` | 404 | This download doesn't exist. | Start the download again. |
+| `not_ready` | 409 | The file isn't ready yet. | Wait until the download has finished. |
+| `expired` | 410 | The file is no longer available. | Start the download again. |
 | `cancelled` | — | Download cancelled. | — |
 | `internal` | 500 | Something went wrong on the server. | Open Details and copy the log. |

@@ -39,10 +39,10 @@ absent in local mode: the browser talks to the container's published port direct
 | **uvicorn** | ASGI server | Exactly **one** process (`--workers 1`): job state is in memory. uvloop + httptools on Linux |
 | **Starlette app** | Routing, middleware, static files, SSE | No FastAPI/pydantic (ADR-0001) |
 | **ProbeService** | `extract_info(download=False)` in a 2-thread pool, shrink to a compact summary | Cache: LRU 32 entries, TTL `PROBE_TTL_MIN` (15). Concurrent probes of the same canonical URL share one extraction |
-| **JobManager** | Queue, concurrency limit, job registry, event fan-out | asyncio; one semaphore of size `MAX_CONCURRENT_JOBS` (default 1) |
-| **Worker process** | Runs one download job with yt-dlp | Linux: `forkserver` context with `yt_dlp` preloaded; the worker starts its own process group (`os.setsid`) so cancel signals ffmpeg/Deno children too. This is the path in both Docker modes. Windows (dev only): `spawn`; cancel kills the process tree with `taskkill /PID <pid> /T /F` |
-| **Reader thread** | Reads worker events from the Pipe, hands them to the event loop with `call_soon_threadsafe` | One per active job (cross-platform; Windows pipes can't use `add_reader`) |
-| **Janitor** | Every 60 s: delete expired job folders, drop old job records | Also runs once on startup to clear leftovers |
+| **JobManager** | Queue, concurrency limit, job registry, event fan-out | asyncio; at most `MAX_CONCURRENT_JOBS` (default 1) workers, the rest wait in an explicit FIFO line (it gives each job its `position`); subscribers read the job's event ring buffer |
+| **Worker process** | Runs one download job with yt-dlp | Linux: `forkserver` context preloading `ldlp.ytdlp.download` (and with it `yt_dlp`); the worker starts its own process group (`os.setsid`) so cancel signals ffmpeg/Deno children too. This is the path in both Docker modes. Windows (dev only): `spawn` (each worker imports yt-dlp itself, ~2.5 s); cancel kills the process tree with `taskkill /PID <pid> /T /F` |
+| **Reader thread** | Reads worker events from the Pipe, hands them to the event loop with `call_soon_threadsafe` | One per active job (cross-platform; Windows pipes can't use `add_reader`). Waits on the pipe *and* the process sentinel: on Windows the server holds a copy of the worker's pipe handle until the child has unpickled it, so a worker killed while starting never sends EOF |
+| **Janitor** | Every 60 s: delete delivered folders after a 2-minute grace, expire unfetched `ready` jobs after `JOB_TTL_MIN`, delete leftover and orphan folders, drop job records 1 h after their end | Also runs once on startup to clear leftovers. Failed and cancelled jobs delete their folders right away |
 | **Deno** | JavaScript runtime used by yt-dlp-ejs to solve YouTube challenges | Spawned by yt-dlp as needed; solved player data cached in `cachedir` |
 | **ffmpeg / ffprobe** | Audio extraction/conversion, merging, metadata and cover art | Spawned by yt-dlp postprocessors |
 
@@ -51,7 +51,8 @@ absent in local mode: the browser talks to the container's published port direct
 1. Paste → `POST /api/probe` → `urls.normalize()` → cache lookup → `extract_info` in a thread →
    `sanitize_info` → reduce to the summary → preselect best → response (< 8 KB).
 2. Click Download → `showSaveFilePicker()` (save dialog) → `POST /api/jobs {probe_id, option_id, options}`
-   → job folder `/data/jobs/<id>/` with `info.json` (the cached, sanitized probe info) → queued.
+   → job folder `/data/jobs/<id>/` with `info.json` (the cached, sanitized probe info) → queued →
+   worker: `YoutubeDL(params).download_with_info_file(info.json)` (no second extraction).
 3. `GET /api/jobs/<id>/events` (SSE): `state` → `stage`/`progress`/`log` … → `ready`.
 4. Chromium: `fetch(file_url)` → byte-counting `TransformStream` → the picked file handle
    ("Saving to your device" %). Fallback: `<a download>`; the server emits `delivered` after the
@@ -66,7 +67,9 @@ queued ──▶ preparing ──▶ downloading ──▶ processing ──▶ 
    └────────────┴──────────────┴───────────────┴───────────┴──▶ error | cancelled | expired
 ```
 
-- `preparing`: only when the probe info expired and must be re-extracted.
+- `preparing`: only for a job created from a `url` (no probe info): the worker extracts, writes
+  `info.json` and continues as above. An expired `probe_id` is answered with `404 probe_expired`
+  and the page probes again (ADR-0003, Phase 2 note).
 - `processing`: any yt-dlp postprocessor (extract audio, merge, embed metadata/thumbnail).
 - `expired`: `ready` but not fetched within `JOB_TTL_MIN`.
 - Job records stay in memory for 1 h after reaching an end state (for status queries), then are dropped.
@@ -94,17 +97,20 @@ ytdlp/             every yt-dlp touchpoint (ADR-0009)
   probe.py         extract + sanitize + reduce
   formats.py       option list, size estimates, best selection
   params.py        job spec → YoutubeDL params (output forced into the job folder)
+  download.py      runs one download inside the worker: info.json → download_with_info_file,
+                   yt-dlp hooks → stage/progress/log reports
   catalog.py       option catalog from yt-dlp's parser (Phase 6)
   errors.py        yt-dlp exception/message → error code mapping
 jobs/
   models.py        Job, JobState, Event
-  manager.py       queue, semaphore, registry, subscribers
-  worker.py        child process entry point
+  manager.py       slots and waiting line, registry, worker lifecycle, cancel
+  worker.py        child process entry point, pipe protocol, process-tree kill
   janitor.py       cleanup loop, disk guard
 web/
   api.py           JSON endpoints
   pages.py         index/login pages (asset hash injection)
   sse.py           SSE response helper
+  delivery.py      file response that reports "delivered" after the last byte
   auth.py          login, session cookie (Phase 8)
   security.py      headers, origin check, SSRF guard, limits (Phase 8)
 static/            index.html, login.html, app.css, js/*.js, icons.svg
@@ -116,9 +122,22 @@ Option IDs are opaque to the client; `formats.py` builds them and `params.py` ma
 
 | ID | Meaning | yt-dlp mapping |
 |---|---|---|
-| `a:orig:<format_id>` | Original audio stream, no re-encode | `format=<format_id>`; `FFmpegExtractAudio` with the source codec (Opus → `.opus`, AAC → `.m4a`) so it is remuxed, not re-encoded; metadata + thumbnail embedded |
-| `a:<codec>:<quality>` | Converted audio, e.g. `a:mp3:320`, `a:mp3:v0`, `a:mp3:192`, `a:flac:-`, `a:wav:-`, `a:vorbis:-`, `a:opus:-`, `a:m4a:-` | `format=bestaudio/best`; `FFmpegExtractAudio(preferredcodec, preferredquality)` |
-| `v:<height>:<container>` | Video at a resolution in a container (`mp4`, `mkv`, `webm`) | `format=bv*[height<=H]+ba/b[height<=H]`, `merge_output_format=<container>`; for MP4 prefer h264 + aac via format sort |
+| `a:orig:<format_id>` | Original audio stream, no re-encode | `format=<format_id>`; `FFmpegExtractAudio(preferredcodec="best")` keeps the source codec (Opus → `.opus`, AAC → `.m4a`; a file already in a common audio format stays as it is), so it is remuxed, not re-encoded; metadata + thumbnail embedded |
+| `a:<codec>:<quality>` | Converted audio, e.g. `a:mp3:320`, `a:mp3:v0`, `a:mp3:192`, `a:flac:-`, `a:wav:-`, `a:vorbis:-`, `a:opus:-`, `a:m4a:-` | `format=bestaudio/best`; `FFmpegExtractAudio(preferredcodec, preferredquality)`: kbps from `formats.CONVERSIONS` (V0 → quality `0`, FLAC/WAV none) |
+| `v:<height>:<container>` | Video at a resolution in a container (`mp4`, `mkv`, `webm`) | `format=bv*[height<=H]+ba/b[height<=H]` (WebM: `formats.VIDEO_FORMAT_WEBM`), `merge_output_format=<container>`, `format_sort` from `formats.VIDEO_SORT` (MP4 prefers h264 + aac) |
+| `v:best:<ext>` | A direct file whose codecs yt-dlp doesn't know | `format=best`, kept as it is |
+
+With `options.lang`, converted audio uses `bestaudio[language=L]/bestaudio/best` and video
+`…+ba[language=L]/…` followed by the plain spec, so a missing track falls back to the default one.
+
+**Job output and embedding (`params.py`)**
+- `paths.home` and `paths.temp` are the job folder; `outtmpl` is `%(title,id).120B.%(ext)s` (120
+  bytes keep the path inside Windows' limit and Linux's 255-byte names; `windowsfilenames` from the
+  base params).
+- Audio: cover art (`writethumbnail` + `FFmpegThumbnailsConvertor` to jpg before the download,
+  `EmbedThumbnail` after) and tags (`FFmpegMetadata` with chapters) by default. Video: neither,
+  unless `embed_meta` / `embed_thumb` are sent. Cover art is skipped for containers that can't
+  hold it (WAV, WebM, unknown).
 
 **Size estimates**
 - Original streams: `filesize`, else `filesize_approx`, else `abr × duration / 8` (estimated).
