@@ -1,0 +1,51 @@
+#!/bin/sh
+# commit-msg hook: enforce Conventional Commits and reject AI attribution.
+# Enable once per clone:  git config core.hooksPath .githooks
+
+msg_file="$1"
+
+# Drop everything after the scissors line (git commit -v) and all comment lines.
+msg=$(sed '/^# -* >8 -*$/,$d' "$msg_file" | grep -v '^#')
+
+subject=$(printf '%s\n' "$msg" | sed -n '/[^[:space:]]/{p;q;}')
+
+fail() {
+    printf 'commit-msg: %s\n' "$1" >&2
+    printf '  subject: %s\n' "$subject" >&2
+    exit 1
+}
+
+# Allow git-generated merge messages and fixup/squash commits for autosquash.
+case "$subject" in
+    "Merge "* | "fixup! "* | "squash! "* | "amend! "*) skip_format=1 ;;
+    *) skip_format=0 ;;
+esac
+
+if [ "$skip_format" -eq 0 ]; then
+    types='feat|fix|perf|refactor|docs|test|build|ci|chore|style|revert'
+    if ! printf '%s\n' "$subject" | grep -Eq "^($types)(\([a-z0-9-]+\))?!?: [^ ].*$"; then
+        fail "subject must follow Conventional Commits: type(scope): subject  (types: ${types})"
+    fi
+    if [ "${#subject}" -gt 72 ]; then
+        fail "subject is longer than 72 characters"
+    fi
+    case "$subject" in
+        *.) fail "subject must not end with a period" ;;
+    esac
+fi
+
+# No AI attribution anywhere in the message. The file name CLAUDE.md is allowed.
+scrubbed=$(printf '%s\n' "$msg" | sed 's/[Cc][Ll][Aa][Uu][Dd][Ee]\.[Mm][Dd]//g')
+
+ai_pattern='co-authored-by:.*(claude|anthropic|openai|chatgpt|gpt|copilot|gemini|cursor|codeium|noreply@anthropic)'
+ai_pattern="${ai_pattern}|generated (with|by|using)|\\bclaude\\b|anthropic|chatgpt|openai|copilot"
+ai_pattern="${ai_pattern}|\\bai[- ](generated|assisted|assistant|written)\\b|written by (an )?ai\\b"
+
+if printf '%s\n' "$scrubbed" | grep -Eiq "$ai_pattern"; then
+    fail "AI attribution is not allowed in commit messages (see CLAUDE.md)"
+fi
+if printf '%s\n' "$scrubbed" | grep -Fq '🤖'; then
+    fail "AI attribution is not allowed in commit messages (see CLAUDE.md)"
+fi
+
+exit 0
