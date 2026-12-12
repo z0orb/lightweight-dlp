@@ -26,4 +26,4 @@ open the save dialog at the end, and the page can't tell when the browser finish
 
 - Matches the user's step order exactly in Chromium, with a true transfer progress bar.
 - Requires HTTPS in production for the primary path (already planned).
-- Playlists (Phase 8) reuse the idea with `showDirectoryPicker()`.
+- Playlists (Phase 7) reuse the idea with `showDirectoryPicker()`.

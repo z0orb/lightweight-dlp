@@ -5,10 +5,10 @@ Status: **Accepted** (2026-12-12). Same-origin JSON API used only by the bundled
 ## Conventions
 
 - Request and response bodies are JSON (`Content-Type: application/json`), UTF-8.
-- After Phase 4 every endpoint except `/healthz`, `/login` and login assets requires a valid session;
+- After Phase 8 every endpoint except `/healthz`, `/login` and login assets requires a valid session;
   unauthenticated API calls get `401`.
 - Requests that change state (`POST`, `PUT`, `DELETE`) must carry an `Origin` (or `Referer`) matching
-  the host (Phase 4).
+  the host (Phase 8).
 - Errors always use this shape, with an HTTP status of 4xx/5xx:
 
 ```json
@@ -53,7 +53,7 @@ Response `200`:
 ```
 
 - `group`: `primary` rows are shown by default (≤ 5), `more` rows sit behind "More formats".
-- `kind: "playlist"` responses (Phase 8) add `playlist: {id, title, count, items:[{index,id,title,duration}]}`
+- `kind: "playlist"` responses (Phase 7) add `playlist: {id, title, count, items:[{index,id,title,duration}]}`
   and use generic audio/video options.
 - Errors: `400 invalid_url`, `422` for extraction failures (codes below), `503` if the probe pool is saturated.
 
@@ -64,8 +64,8 @@ Request:
 { "probe_id": "p_9f2c…", "option_id": "a:orig:251",
   "options": { "embed_meta": true, "embed_thumb": true } }
 ```
-`url` may be sent instead of `probe_id` (forces a fresh extraction). Phase 7 adds `trim`,
-`sponsorblock`, `filename_tpl`, `argv`; Phase 8 adds `items`.
+`url` may be sent instead of `probe_id` (forces a fresh extraction). Phase 6 adds `trim`,
+`sponsorblock`, `filename_tpl`, `argv`; Phase 7 adds `items`.
 
 Response `202`:
 ```json
@@ -111,10 +111,10 @@ discards a finished one. Deletes the job folder. `204`.
 ### Later phases
 | Endpoint | Phase |
 |---|---|
-| `GET /login`, `POST /login`, `POST /logout` | P4 |
-| `GET /api/system` (versions, update availability, disk free), `GET/PUT /api/system/settings`, `PUT/DELETE /api/system/cookies`, `POST /api/system/ytdlp/update`, `POST /api/system/ytdlp/reset`, `POST /api/system/proxy-test` | P6 |
-| `GET /api/options/catalog` (ETag = yt-dlp version), `POST /api/options/validate` | P7 |
-| `GET /api/jobs/{id}/items/{n}/file`, `GET /api/jobs/{id}/zip` | P8 |
+| `GET /login`, `POST /login`, `POST /logout` | P8 |
+| `GET /api/system` (versions, update availability, disk free), `GET/PUT /api/system/settings`, `PUT/DELETE /api/system/cookies`, `POST /api/system/ytdlp/update`, `POST /api/system/ytdlp/reset`, `POST /api/system/proxy-test` | P5 |
+| `GET /api/options/catalog` (ETag = yt-dlp version), `POST /api/options/validate` | P6 |
+| `GET /api/jobs/{id}/items/{n}/file`, `GET /api/jobs/{id}/zip` | P7 |
 
 ## Error codes
 

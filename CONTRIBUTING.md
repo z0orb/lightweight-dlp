@@ -5,8 +5,9 @@
 - `main` always passes lint and tests.
 - Each phase from `docs/spec/phases/` is built on its own branch, `phase/<n>-<slug>`, and merged into
   `main` with `git merge --no-ff` once all of its acceptance criteria pass.
-- Milestone tags: `v0.1.0` (local MVP, after Phase 3), `v0.2.0` (deployed, after Phase 5),
-  `v1.0.0` (after Phase 8).
+- Phases run in order 0 → 7 (local track); Phases 8–9 (VPS track) run when the VPS is bought.
+- Milestone tags: `v0.1.0` (local MVP, after Phase 3), `v0.2.0` (runs in Docker locally, after
+  Phase 4), `v1.0.0` (feature-complete, after Phase 7); the VPS track gets the next minor version.
 
 ## Commit messages — Conventional Commits
 

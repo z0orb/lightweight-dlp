@@ -26,6 +26,6 @@ process tends to keep memory it allocated for large info dicts.
 
 - Real cancellation, crash isolation (NFR-R1), and memory returned to the OS after every job.
 - Slightly more code than threads (pipe protocol, reader threads).
-- Windows development uses `spawn` (slower worker start, `terminate()` may leave ffmpeg briefly) —
-  acceptable for dev only.
-- If idle memory exceeds NFR-P1 in Phase 5, probes can also move into workers.
+- Native Windows development uses `spawn` (slower worker start; cancel kills the tree with `taskkill /T`) —
+  acceptable for dev only; daily use runs in the Linux container (ADR-0010).
+- If idle memory exceeds NFR-P1 when measured in Phase 4, probes can also move into workers.

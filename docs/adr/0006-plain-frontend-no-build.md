@@ -20,5 +20,5 @@ each asset and writes it into the asset URLs in `index.html`; assets are served 
 - First load ≤ 30 KB compressed (NFR-P3); repeat visits download only the ~2 KB page.
 - No toolchain to install or keep updated; what is in the repo is what is served.
 - State management is hand-written (a small state machine in `state.js`); the code must stay
-  disciplined as the advanced options grow (Phase 7 lazy-loads its own module).
+  disciplined as the advanced options grow (Phase 6 lazy-loads its own module).
 - No minification; gzip/zstd at Caddy keeps transfer sizes small.

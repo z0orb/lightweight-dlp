@@ -1,48 +1,56 @@
-# Phase 5 — Container & VPS deployment (tag `v0.2.0`)
+# Phase 5 — YouTube resilience & yt-dlp maintenance
 
-**Goal:** one command deploys the app behind a shared Caddy on a small VPS, and the performance
-budgets are measured under realistic limits.
+**Goal:** keep downloads working from a datacenter IP as far as possible, and keep yt-dlp current
+without rebuilding the image.
 
-**Depends on:** Phase 4. **Branch:** `phase/5-deploy`.
-**Read first:** `05-ops.md`, `04-security.md` (container section), `00-product.md` (NFR-P1, P2, P4, P6), ADR-0001.
+**Depends on:** Phase 4 (the container and its restart policy). **Branch:** `phase/5-resilience`.
+**Read first:** `00-product.md` (FR-14, NFR-M1), `02-api.md` (system endpoints), `04-security.md`
+(files and storage), `05-ops.md`, ADR-0005, ADR-0010.
+
+## Background
+
+YouTube often answers datacenter IPs with "Sign in to confirm you're not a bot". Cookies, a proxy
+and a PO-token provider can help, but none is guaranteed; a residential proxy may be needed. In local
+mode (home IP) bot checks are rare, but cookies still matter for age-restricted videos. yt-dlp also
+has to be updated often (stable or nightly) to keep up with YouTube changes. That applies in every
+mode, so the updater is built and tested in local mode now.
 
 ## Scope
 
 In:
-- `deploy/Dockerfile` (multi-stage):
-  - build stage: uv image, `uv sync --frozen --no-dev --compile-bytecode` into `/app/.venv`;
-  - runtime: `python:3.14-slim` + static ffmpeg/ffprobe (yt-dlp FFmpeg-Builds, pinned release) +
-    `COPY --from=denoland/deno:bin-<pinned> /deno /usr/local/bin/deno` + the venv + `src`;
-  - non-root user 10001; `PYTHONPATH=/data/pylib` prepared for Phase 6; `HEALTHCHECK` with Python's urllib;
-  - `CMD` runs uvicorn with the flags in `05-ops.md`.
-- `deploy/compose.yaml` — service `ldlp`: `env_file`, volume `ldlp-data:/data`, `mem_limit: 512m`,
-  `cpus: 1.0`, `read_only: true`, `tmpfs: /tmp`, `cap_drop: [ALL]`, `no-new-privileges`,
-  `restart: unless-stopped`, external network `edge`, no published ports.
-- `deploy/edge/compose.yaml` + `deploy/edge/Caddyfile.example` — the shared Caddy: automatic HTTPS,
-  HSTS, `encode` limited to HTML/CSS/JS/JSON, `reverse_proxy ldlp:8000`; a local variant using
-  `tls internal` for `https://localhost` testing.
-- `deploy/.env.example`; `.dockerignore`.
-- Complete the runbook in `docs/spec/05-ops.md`; create `docs/perf.md` with the measurements.
+- Settings panel (⚙ Settings in the header; a dialog, no new page):
+  - **Versions:** app, yt-dlp, ffmpeg, Deno, Python. "Update available" from PyPI's JSON API, checked
+    at most once per 24 h and only while the UI is open.
+  - **Update yt-dlp** with channel stable / nightly (`--pre`):
+    `pip install --upgrade --target /data/pylib "yt-dlp[default]"` in a subprocess with live log →
+    once no jobs are running, the app exits with code 3 → Docker restarts it → the new version loads
+    from `/data/pylib`, which Phase 4 put first on `sys.path`. **Reset to bundled version** deletes
+    `/data/pylib`.
+  - **Cookies:** upload a Netscape-format cookies.txt (validated, ≤ 1 MB), stored at
+    `/data/secrets/cookies.txt` with mode `0600`, never sent back; show "uploaded N days ago"; delete
+    button; advice to use a throwaway account.
+  - **Proxy:** `http(s)://` or `socks5://` URL with a "Test" button (`/api/system/proxy-test`).
+- `/data/settings.json` for persisted settings; environment variables override.
+- The `bot_check`, `age_restricted` and `geo_blocked` errors link straight to the relevant Settings section.
+- Optional compose profile `pot` in `deploy/compose.yaml`: the bgutil PO-token provider HTTP server;
+  the provider's yt-dlp plugin installed in the image; `extractor_args` built from
+  `LDLP_POT_PROVIDER_URL`. Off by default (memory cost; mainly useful on the VPS's datacenter IP).
 
-Out: in-app yt-dlp update, cookies, proxy, PO-token provider (P6).
+Out: advanced options (P6).
 
 ## Acceptance criteria
 
-- [ ] `docker compose up -d` (Docker Desktop locally) brings the app up `healthy` behind the edge
-      Caddy at `https://localhost`; the full primary flow works, including the immediate save dialog
-      (File System Access needs the HTTPS origin).
-- [ ] Progress events arrive live through Caddy (not buffered); static assets are compressed;
-      `text/event-stream` is not.
-- [ ] Container runs as uid 10001 with a read-only root filesystem.
-- [ ] Measured and recorded in `docs/perf.md`: idle memory after one probe **≤ 80 MB**; peak during
-      one audio job (cgroup `memory.peak`) **≤ 300 MB**; cold/warm probe latency; image size.
-      If a budget is missed: record it, apply the mitigation in `01-architecture.md`/ADR-0002
-      (e.g. move probes into workers), or open a spec change.
-- [ ] The runbook lets a first VPS deployment be done in under 30 minutes.
-- [ ] Merged to `main` and tagged `v0.2.0`.
+- [ ] Versions are shown; updating to nightly and back to stable works in the local container without
+      a rebuild, and the new version is shown after the automatic restart. Reset restores the bundled version.
+- [ ] Invalid cookies files are rejected with a clear message; a valid file is used by probes and
+      jobs and can be deleted; it is stored `0600` and never returned by any endpoint.
+- [ ] The proxy setting is applied to probes and jobs; the Test button reports success/failure.
+- [ ] With the `pot` profile up, the verbose yt-dlp log shows the PO-token provider loaded.
+- [ ] Settings are keyboard accessible and use no inline scripts or styles (the CSP arrives in Phase 8).
+- [ ] Lint, format and tests pass.
 
 ## Commits (suggested)
 
-`build(deploy): add multi-stage dockerfile` · `build(deploy): add compose service with resource limits` ·
-`build(deploy): add shared caddy edge configuration` · `docs(spec): complete operations runbook` ·
-`perf: record container memory and latency measurements`
+`feat(api): add system info and settings endpoints` · `feat(ytdlp): add in-app yt-dlp update with rollback` ·
+`feat(ytdlp): add managed cookies file` · `feat(ytdlp): add proxy setting and test` ·
+`build(deploy): add optional po-token provider profile` · `feat(ui): add settings dialog`

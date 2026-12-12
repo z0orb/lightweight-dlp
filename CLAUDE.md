@@ -28,8 +28,14 @@ Spec-Driven Development: **the specs in `docs/spec/` are the source of truth.**
    (desktop and 360 px width).
 5. Run `uv run ruff check`, `uv run ruff format --check` and `uv run pytest` — all must pass.
 6. Update `docs/progress.md`: status, deviations from the spec, notes for the next phase.
-7. Merge into `main` (`git merge --no-ff`), tag milestones (`v0.1.0` after P3, `v0.2.0` after P5,
-   `v1.0.0` after P8).
+7. Merge into `main` (`git merge --no-ff`), tag milestones (`v0.1.0` after Phase 3, `v0.2.0` after
+   Phase 4, `v1.0.0` after Phase 7; the VPS track gets the next minor version).
+
+## Phase order (ADR-0010)
+
+- **Local track (now, in order):** Phases 0 → 7. The tool runs in Docker Desktop on the owner's PC,
+  published only on `127.0.0.1:8000`, no login. Native Windows (`uv run`) is for development only.
+- **VPS track (when the VPS is bought):** Phases 8 → 9, slotted in any time after Phase 4.
 
 ## Commands
 
@@ -47,4 +53,4 @@ uv run ruff check; uv run ruff format    # lint / format
 - `tests/{unit,integration,fixtures}` — pytest suites
 - `docs/spec/` — product, architecture, API, UX, security, ops specs + per-phase specs
 - `docs/adr/` — architecture decision records
-- `deploy/` — Dockerfile, compose, Caddy (Phase 5)
+- `deploy/` — Dockerfile and local compose (Phase 4); server overrides and Caddy (Phase 9)

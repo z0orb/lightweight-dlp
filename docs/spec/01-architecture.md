@@ -20,6 +20,18 @@ Browser (vanilla JS) ──HTTPS──▶ Caddy (shared edge: TLS, compression) 
    └────────────────────────────────────────────────────────────────────────────────
 ```
 
+## Operating modes (ADR-0010)
+
+- **Local mode (now):** until the VPS is bought, the app runs in Docker Desktop on the owner's PC,
+  published only on `127.0.0.1:8000`, with no login and data in the `ldlp-data` volume (Phase 4).
+- **Server mode (later):** the same image behind the shared Caddy on the VPS, as drawn above
+  (Phases 8–9, the VPS track).
+- **Dev:** native Windows (`uv run ... --reload`), with ffmpeg and Deno from `PATH`, used to build and
+  test the app.
+
+Local and server mode differ only in compose settings (see ADR-0010's table). In the diagram, Caddy is
+absent in local mode: the browser talks to the container's published port directly.
+
 ## Runtime components
 
 | Component | Responsibility | Notes |
@@ -28,7 +40,7 @@ Browser (vanilla JS) ──HTTPS──▶ Caddy (shared edge: TLS, compression) 
 | **Starlette app** | Routing, middleware, static files, SSE | No FastAPI/pydantic (ADR-0001) |
 | **ProbeService** | `extract_info(download=False)` in a 2-thread pool, shrink to a compact summary | Cache: LRU 32 entries, TTL `PROBE_TTL_MIN` (15). Concurrent probes of the same canonical URL share one extraction |
 | **JobManager** | Queue, concurrency limit, job registry, event fan-out | asyncio; one semaphore of size `MAX_CONCURRENT_JOBS` (default 1) |
-| **Worker process** | Runs one download job with yt-dlp | `forkserver` context with `yt_dlp` preloaded on Linux, `spawn` on Windows. Starts its own process group (`os.setsid`) so cancel kills ffmpeg/deno children too |
+| **Worker process** | Runs one download job with yt-dlp | Linux: `forkserver` context with `yt_dlp` preloaded; the worker starts its own process group (`os.setsid`) so cancel signals ffmpeg/Deno children too. This is the path in both Docker modes. Windows (dev only): `spawn`; cancel kills the process tree with `taskkill /PID <pid> /T /F` |
 | **Reader thread** | Reads worker events from the Pipe, hands them to the event loop with `call_soon_threadsafe` | One per active job (cross-platform; Windows pipes can't use `add_reader`) |
 | **Janitor** | Every 60 s: delete expired job folders, drop old job records | Also runs once on startup to clear leftovers |
 | **Deno** | JavaScript runtime used by yt-dlp-ejs to solve YouTube challenges | Spawned by yt-dlp as needed; solved player data cached in `cachedir` |
@@ -65,9 +77,9 @@ queued ──▶ preparing ──▶ downloading ──▶ processing ──▶ 
 /data/
   jobs/<job_id>/        info.json, output file(s); deleted after delivery
   cache/                yt-dlp cachedir (player JS solutions), options catalog per yt-dlp version
-  secrets/cookies.txt   managed cookies file (0600), Phase 6
-  pylib/                yt-dlp installed by the in-app updater, first on PYTHONPATH (Phase 6)
-  settings.json         user settings (proxy, update channel, ...), Phase 6
+  secrets/cookies.txt   managed cookies file (0600), Phase 5
+  pylib/                yt-dlp installed by the in-app updater; put first on sys.path at startup (Phase 5)
+  settings.json         user settings (proxy, update channel, ...), Phase 5
 ```
 
 ## Package layout (`src/ldlp/`)
@@ -82,7 +94,7 @@ ytdlp/             every yt-dlp touchpoint (ADR-0009)
   probe.py         extract + sanitize + reduce
   formats.py       option list, size estimates, best selection
   params.py        job spec → YoutubeDL params (output forced into the job folder)
-  catalog.py       option catalog from yt-dlp's parser (Phase 7)
+  catalog.py       option catalog from yt-dlp's parser (Phase 6)
   errors.py        yt-dlp exception/message → error code mapping
 jobs/
   models.py        Job, JobState, Event
@@ -93,8 +105,8 @@ web/
   api.py           JSON endpoints
   pages.py         index/login pages (asset hash injection)
   sse.py           SSE response helper
-  auth.py          login, session cookie (Phase 4)
-  security.py      headers, origin check, SSRF guard, limits (Phase 4)
+  auth.py          login, session cookie (Phase 8)
+  security.py      headers, origin check, SSRF guard, limits (Phase 8)
 static/            index.html, login.html, app.css, js/*.js, icons.svg
 ```
 
@@ -133,9 +145,11 @@ always set by the server.
 | Variable | Default | Purpose |
 |---|---|---|
 | `LDLP_DATA_DIR` | `./data` (dev), `/data` (container) | Data directory |
-| `LDLP_HOST` / `LDLP_PORT` | `127.0.0.1` / `8000` | Bind address |
-| `LDLP_PASSWORD_HASH` | — | scrypt hash from `python -m ldlp hash-password` (Phase 4) |
-| `LDLP_SECRET_KEY` | — | HMAC key for session cookies (Phase 4) |
+| `LDLP_HOST` / `LDLP_PORT` | `127.0.0.1` / `8000` | Bind address (`0.0.0.0` inside the container; local compose publishes it on `127.0.0.1` only) |
+| `LDLP_ALLOWED_HOSTS` | — | Extra `Host` header values to accept besides `127.0.0.1` / `localhost`, comma-separated, e.g. the VPS domain (Phase 3) |
+| `LDLP_AUTH` | `required` | `required` or `off`. Local compose sets `off`; with `required` the app refuses to start without a password hash and secret (Phase 8) |
+| `LDLP_PASSWORD_HASH` | — | scrypt hash from `python -m ldlp hash-password` (Phase 8) |
+| `LDLP_SECRET_KEY` | — | HMAC key for session cookies (Phase 8) |
 | `LDLP_SECURE_COOKIES` | `true` | Set `false` only for plain-HTTP local development |
 | `LDLP_MAX_CONCURRENT_JOBS` | `1` | Parallel downloads |
 | `LDLP_MAX_PROBES` | `2` | Parallel probes |
@@ -144,8 +158,8 @@ always set by the server.
 | `LDLP_MAX_FILESIZE` | `4G` | Passed to yt-dlp `max_filesize` |
 | `LDLP_MIN_FREE_DISK` | `1G` | Refuse new jobs below this free space |
 | `LDLP_PROXY` | — | Proxy for yt-dlp (also settable in Settings) |
-| `LDLP_POT_PROVIDER_URL` | — | bgutil PO-token provider base URL (Phase 6) |
-| `LDLP_SSRF_GUARD` | `true` | Block private/loopback/link-local targets (Phase 4) |
+| `LDLP_POT_PROVIDER_URL` | — | bgutil PO-token provider base URL (Phase 5) |
+| `LDLP_SSRF_GUARD` | `true` | Block private/loopback/link-local targets (Phase 8) |
 | `LDLP_LOG_LEVEL` | `info` | Logging level |
 
 ## Dependencies

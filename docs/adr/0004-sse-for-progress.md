@@ -18,5 +18,5 @@ closing idle streams. Progress events are throttled to ≤ 4 per second at the w
 ## Consequences
 
 - Native `EventSource` in the browser with automatic reconnection; no WebSocket handling on either side.
-- Works through Caddy as long as the response isn't compressed or buffered (configured in Phase 5).
+- Works through Caddy as long as the response isn't compressed or buffered (configured in Phase 9).
 - Cookie-based auth works because `EventSource` sends same-origin cookies.

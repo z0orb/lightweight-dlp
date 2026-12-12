@@ -28,13 +28,15 @@ In:
   15 s, stops on client disconnect.
 - Endpoints: `POST /api/jobs`, `GET /api/jobs/{id}`, `GET /api/jobs/{id}/events`,
   `GET /api/jobs/{id}/file` (RFC 6266/5987 `Content-Disposition`, `Content-Length`, emits `delivered`
-  after the last byte), `DELETE /api/jobs/{id}` (SIGTERM to the process group, SIGKILL after 3 s;
-  Windows dev: `terminate()`).
+  after the last byte), `DELETE /api/jobs/{id}`:
+  - POSIX (the container, i.e. daily use and the VPS): SIGTERM to the process group, SIGKILL after 3 s;
+  - Windows (native dev): `taskkill /PID <pid> /T /F`, which kills the worker and its ffmpeg/Deno
+    children, so cancel also works while developing.
 - `jobs/janitor.py` — every 60 s: delete delivered folders after a 2-minute grace, expire `ready`
   jobs after `JOB_TTL_MIN`, drop end-state records after 1 h; startup sweep; free-disk guard
   (`MIN_FREE_DISK`) before starting a job; `max_filesize` from config.
 
-Out: UI (Phase 3), auth (Phase 4), playlists (Phase 8).
+Out: UI (Phase 3), auth (Phase 8), playlists (Phase 7).
 
 ## Acceptance criteria
 
@@ -42,7 +44,9 @@ Out: UI (Phase 3), auth (Phase 4), playlists (Phase 8).
       `http.server` serves it, an `a:mp3:320` job runs through yt-dlp's generic extractor; the SSE
       stream yields `queued → downloading → processing → ready`; the file endpoint returns a valid MP3
       with the correct `Content-Disposition`; `delivered` is emitted; the folder is removed after the grace period.
-- [ ] Cancel during download stops the worker **and** ffmpeg within 3 s; state `cancelled`; folder removed.
+- [ ] Cancel during download stops the worker **and** ffmpeg within 3 s on native Windows (no
+      orphaned `ffmpeg.exe`); state `cancelled`; folder removed. The POSIX path is unit-tested here and
+      verified in the container in Phase 4.
 - [ ] A simulated worker crash (e.g. `os._exit(1)`) becomes a job `error`; `/healthz` stays OK.
 - [ ] A download started from a cached probe does not extract again (asserted via the log/mocks).
 - [ ] Reconnecting with `Last-Event-ID` replays only missed events.

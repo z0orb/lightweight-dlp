@@ -17,7 +17,7 @@ In:
   dependencies from ADR-0001, ruff + pytest configuration, `uv.lock`.
 - Skeleton: `config.py` (Settings from `LDLP_*`), `app.py` (`create_app()` with `/healthz` and a
   placeholder `index.html`), `__main__.py` (`serve`), `scripts/dev.ps1`.
-- Specs: `docs/spec/00–05`, `docs/spec/phases/phase-0..8.md`, `docs/adr/0001–0009`, `docs/progress.md`.
+- Specs: `docs/spec/00–05`, `docs/spec/phases/phase-0..9.md`, `docs/adr/0001–0009`, `docs/progress.md`.
 
 Out: any feature code (probe, jobs, UI).
 

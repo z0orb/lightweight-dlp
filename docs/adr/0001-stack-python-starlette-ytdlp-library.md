@@ -27,6 +27,6 @@ than 3.15 so every dependency has published builds.
 - Direct access to `extract_info`, progress/postprocessor hooks, `build_format_selector`,
   `parse_options` and the option parser — no output parsing, full option coverage (ADR-0008).
 - Higher idle memory than Go; mitigated by isolating downloads in worker processes (ADR-0002) and a
-  bounded probe cache. Verified against NFR-P1/P2 in Phase 5.
-- yt-dlp updates need a process restart; handled by the in-app updater (Phase 6).
+  bounded probe cache. Verified against NFR-P1/P2 in Phase 4 (local container under VPS-like limits).
+- yt-dlp updates need a process restart; handled by the in-app updater (Phase 5).
 - New runtime dependencies require a new ADR.

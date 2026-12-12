@@ -1,50 +1,46 @@
-# Phase 7 — Advanced options (full yt-dlp coverage)
+# Phase 7 — Playlists, multi-file delivery & polish (tag `v1.0.0`)
 
-**Goal:** every yt-dlp option is reachable from the UI, safely, without cluttering the primary flow.
+**Goal:** whole playlists download as smoothly as single videos without filling the VPS disk, and
+the app meets every budget one final time.
 
-**Depends on:** Phase 6. **Branch:** `phase/7-advanced`.
-**Read first:** `00-product.md` (FR-11, FR-15, NFR-P3, NFR-U3), `03-ux.md`, `04-security.md` (option
-guard), `02-api.md`, ADR-0008.
+**Depends on:** Phase 6. **Branch:** `phase/7-playlists`.
+**Read first:** `00-product.md` (FR-12, all NFRs), `03-ux.md`, `02-api.md` (playlist additions),
+`01-architecture.md`.
 
 ## Scope
 
 In:
-- `ytdlp/catalog.py` — walk `yt_dlp.options.create_parser()` option groups and options; emit JSON
-  `{version, groups:[{title, options:[{flags, dest, help, metavar, choices, type, takes_value, denied, reason}]}]}`;
-  cache in `/data/cache/catalog-<yt-dlp version>.json`; `python -m ldlp dump-options`.
-- `GET /api/options/catalog` with `ETag` = yt-dlp version and long caching.
-- `POST /api/options/validate {argv}` → `yt_dlp.parse_options(argv)` + deny-list → normalized argv or
-  per-option errors.
-- Option guard in `ytdlp/params.py`: user argv → YoutubeDL params, deny-list enforced, server-controlled
-  keys always overwritten. UI-chosen format/conversion wins over conflicting raw options unless the
-  user enables "Let advanced options override the format".
-- **Curated "More options"** under the format list (≤ 6 controls):
-  1. Cover art & metadata (on by default)
-  2. Trim: start / end time (`download_sections`)
-  3. Remove non-music parts (SponsorBlock remove: `music_offtopic`, `sponsor`, `intro`, `outro`, `selfpromo`)
-  4. File name: presets (`Title`, `Artist - Title`, `Channel - Title`) + custom template
-  5. Subtitles (video only): languages, embed or separate file
-  6. Split by chapters
-- **"All yt-dlp options" dialog:** lazy-loaded catalog, client-side search over flags and help text,
-  typed inputs (boolean / text / number / choice), selected options as removable chips, raw-flags box
-  (split like a shell, validated live), named presets in localStorage, Reset.
-
-Out: playlists (P8).
+- Playlist probe: `extract_flat: "in_playlist"` for fast listing (index, id, title, duration, count).
+  Auto-generated mixes (`RD…`) are flagged "Auto-generated mix (~50 items)". Large lists show the
+  first 200 items plus "and N more".
+- A link with both `v=` and `list=` downloads the single video by default; the media card shows
+  "Part of a playlist — Download playlist instead".
+- Playlist view: checkboxes (all selected) and a range input (e.g. `1-10,15`); generic formats (Best
+  original audio, MP3 320, …) with the total estimated size; per-item status (✓ / ✗ with reason /
+  in progress) plus overall progress; `ignoreerrors` so one failure doesn't stop the rest.
+- Default file names `%(playlist_index)02d - %(title)s.%(ext)s`.
+- Delivery:
+  - Chromium: `showDirectoryPicker()` at click time; each item is fetched from
+    `/api/jobs/{id}/items/{n}/file` as soon as it is ready, written into the folder, then deleted on
+    the server, so server disk use stays at about one item.
+  - Fallback: `GET /api/jobs/{id}/zip` streams a ZIP (stored, no compression) built on the fly with `zipfile`.
+- Polish:
+  - Recent downloads (localStorage, last 10: title, format, time, link to probe again).
+  - Final accessibility pass and Lighthouse (target ≥ 95 performance and accessibility).
+  - README with screenshots; re-measure every NFR budget into `docs/perf.md`.
 
 ## Acceptance criteria
 
-- [ ] The catalog lists every option yt-dlp's parser has (count matches); denied options are shown
-      disabled with the reason.
-- [ ] Search over the full catalog responds in < 16 ms.
-- [ ] Output files have embedded tags and cover art (verified with ffprobe/mutagen in tests);
-      trim and SponsorBlock removal produce the expected output.
-- [ ] `--exec "rm -rf /"` and `-o /etc/x` are rejected with a reason; `--audio-quality 0` is accepted.
-- [ ] The first-load budget (≤ 30 KB) is unchanged; the catalog loads only when the dialog opens.
-- [ ] Presets save and restore.
-- [ ] Lint, format and tests pass.
+- [ ] A 100-item playlist lists in < 5 s.
+- [ ] Folder delivery works in Chromium; server disk use stays bounded (≈ one item) during the run.
+- [ ] The ZIP fallback works in Firefox.
+- [ ] A failing item is reported and the others still download.
+- [ ] Every NFR budget re-measured and recorded; all within budget or explained.
+- [ ] Lighthouse ≥ 95 (performance, accessibility) recorded.
+- [ ] Lint, format and tests pass. Merged to `main` and tagged `v1.0.0`.
 
 ## Commits (suggested)
 
-`feat(ytdlp): generate option catalog from yt-dlp parser` · `feat(api): add option catalog and validate endpoints` ·
-`feat(ytdlp): enforce option deny-list and server-controlled params` · `feat(ui): add curated more-options section` ·
-`feat(ui): add searchable all-options dialog with presets` · `test(ytdlp): cover option guard and catalog`
+`feat(probe): add fast playlist listing` · `feat(jobs): download playlist items with per-item events` ·
+`feat(api): add per-item file and zip delivery` · `feat(ui): add playlist view and folder delivery` ·
+`feat(ui): add recent downloads` · `docs: add screenshots and final performance report`

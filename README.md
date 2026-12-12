@@ -15,7 +15,8 @@ Everything else yt-dlp can do is available behind *More options* and *All yt-dlp
 ## Stack
 
 Python 3.14 · Starlette + uvicorn · yt-dlp (as a library) · ffmpeg · Deno · plain HTML/CSS/JS
-(no build step) · Docker Compose behind Caddy. Reasons are recorded in [`docs/adr/`](docs/adr/).
+(no build step) · Docker. It runs in Docker Desktop on a local PC at `http://127.0.0.1:8000` for now,
+and later on a VPS behind Caddy. Reasons are recorded in [`docs/adr/`](docs/adr/).
 
 ## Development
 

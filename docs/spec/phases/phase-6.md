@@ -1,53 +1,50 @@
-# Phase 6 — YouTube resilience & yt-dlp maintenance
+# Phase 6 — Advanced options (full yt-dlp coverage)
 
-**Goal:** keep downloads working from a datacenter IP as far as possible, and keep yt-dlp current
-without rebuilding the image.
+**Goal:** every yt-dlp option is reachable from the UI, safely, without cluttering the primary flow.
 
-**Depends on:** Phase 5. **Branch:** `phase/6-resilience`.
-**Read first:** `00-product.md` (FR-14, NFR-M1), `02-api.md` (system endpoints), `04-security.md`
-(files and storage), `05-ops.md`, ADR-0005.
-
-## Background
-
-YouTube often answers datacenter IPs with "Sign in to confirm you're not a bot". Cookies, a proxy
-and a PO-token provider can help, but none is guaranteed; a residential proxy may be needed.
-yt-dlp also has to be updated often (stable or nightly) to keep up with YouTube changes.
+**Depends on:** Phase 5. **Branch:** `phase/6-advanced`.
+**Read first:** `00-product.md` (FR-11, FR-15, NFR-P3, NFR-U3), `03-ux.md`, `04-security.md` (option
+guard), `02-api.md`, ADR-0008.
 
 ## Scope
 
 In:
-- Settings panel (⚙ Settings in the header; a dialog, no new page):
-  - **Versions:** app, yt-dlp, ffmpeg, Deno, Python. "Update available" from PyPI's JSON API, checked
-    at most once per 24 h and only while the UI is open.
-  - **Update yt-dlp** with channel stable / nightly (`--pre`):
-    `pip install --upgrade --target /data/pylib "yt-dlp[default]"` in a subprocess with live log →
-    once no jobs are running, the app exits with code 3 → Docker restarts it → the new version loads
-    from `/data/pylib` (first on `PYTHONPATH`). **Reset to bundled version** deletes `/data/pylib`.
-  - **Cookies:** upload a Netscape-format cookies.txt (validated, ≤ 1 MB), stored at
-    `/data/secrets/cookies.txt` with mode `0600`, never sent back; show "uploaded N days ago"; delete
-    button; advice to use a throwaway account.
-  - **Proxy:** `http(s)://` or `socks5://` URL with a "Test" button (`/api/system/proxy-test`).
-- `/data/settings.json` for persisted settings; environment variables override.
-- The `bot_check`, `age_restricted` and `geo_blocked` errors link straight to the relevant Settings section.
-- Optional compose profile `pot`: the bgutil PO-token provider HTTP server; the provider's yt-dlp
-  plugin installed in the image; `extractor_args` built from `LDLP_POT_PROVIDER_URL`. Off by default
-  (memory cost).
+- `ytdlp/catalog.py` — walk `yt_dlp.options.create_parser()` option groups and options; emit JSON
+  `{version, groups:[{title, options:[{flags, dest, help, metavar, choices, type, takes_value, denied, reason}]}]}`;
+  cache in `/data/cache/catalog-<yt-dlp version>.json`; `python -m ldlp dump-options`.
+- `GET /api/options/catalog` with `ETag` = yt-dlp version and long caching.
+- `POST /api/options/validate {argv}` → `yt_dlp.parse_options(argv)` + deny-list → normalized argv or
+  per-option errors.
+- Option guard in `ytdlp/params.py`: user argv → YoutubeDL params, deny-list enforced, server-controlled
+  keys always overwritten. UI-chosen format/conversion wins over conflicting raw options unless the
+  user enables "Let advanced options override the format".
+- **Curated "More options"** under the format list (≤ 6 controls):
+  1. Cover art & metadata (on by default)
+  2. Trim: start / end time (`download_sections`)
+  3. Remove non-music parts (SponsorBlock remove: `music_offtopic`, `sponsor`, `intro`, `outro`, `selfpromo`)
+  4. File name: presets (`Title`, `Artist - Title`, `Channel - Title`) + custom template
+  5. Subtitles (video only): languages, embed or separate file
+  6. Split by chapters
+- **"All yt-dlp options" dialog:** lazy-loaded catalog, client-side search over flags and help text,
+  typed inputs (boolean / text / number / choice), selected options as removable chips, raw-flags box
+  (split like a shell, validated live), named presets in localStorage, Reset.
 
-Out: advanced options (P7).
+Out: playlists (P7).
 
 ## Acceptance criteria
 
-- [ ] Versions are shown; updating to nightly and back to stable works in the container without a
-      rebuild, and the new version is shown after the automatic restart. Reset restores the bundled version.
-- [ ] Invalid cookies files are rejected with a clear message; a valid file is used by probes and
-      jobs and can be deleted; it is stored `0600` and never returned by any endpoint.
-- [ ] The proxy setting is applied to probes and jobs; the Test button reports success/failure.
-- [ ] With the `pot` profile up, the verbose yt-dlp log shows the PO-token provider loaded.
-- [ ] Settings work under the CSP and are keyboard accessible.
+- [ ] The catalog lists every option yt-dlp's parser has (count matches); denied options are shown
+      disabled with the reason.
+- [ ] Search over the full catalog responds in < 16 ms.
+- [ ] Output files have embedded tags and cover art (verified with ffprobe/mutagen in tests);
+      trim and SponsorBlock removal produce the expected output.
+- [ ] `--exec "rm -rf /"` and `-o /etc/x` are rejected with a reason; `--audio-quality 0` is accepted.
+- [ ] The first-load budget (≤ 30 KB) is unchanged; the catalog loads only when the dialog opens.
+- [ ] Presets save and restore.
 - [ ] Lint, format and tests pass.
 
 ## Commits (suggested)
 
-`feat(api): add system info and settings endpoints` · `feat(ytdlp): add in-app yt-dlp update with rollback` ·
-`feat(ytdlp): add managed cookies file` · `feat(ytdlp): add proxy setting and test` ·
-`build(deploy): add optional po-token provider profile` · `feat(ui): add settings dialog`
+`feat(ytdlp): generate option catalog from yt-dlp parser` · `feat(api): add option catalog and validate endpoints` ·
+`feat(ytdlp): enforce option deny-list and server-controlled params` · `feat(ui): add curated more-options section` ·
+`feat(ui): add searchable all-options dialog with presets` · `test(ytdlp): cover option guard and catalog`

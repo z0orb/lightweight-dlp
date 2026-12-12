@@ -1,42 +1,64 @@
-# Phase 4 — Access control & hardening
+# Phase 4 — Container & local deployment (tag `v0.2.0`)
 
-**Goal:** the app is safe to expose on a public VPS: only the owner can use it, and it can't be
-turned against the host or its network.
+**Goal:** the tool runs tidily in Docker Desktop on the owner's PC, always available at
+`http://127.0.0.1:8000`. The image is the same one the VPS will run, and the performance budgets are
+measured under VPS-like limits.
 
-**Depends on:** Phase 3. **Branch:** `phase/4-auth`.
-**Read first:** `04-security.md` (all except the option guard), `02-api.md` (conventions), FR-13.
+**Depends on:** Phase 3. **Branch:** `phase/4-container`.
+**Read first:** ADR-0010, `05-ops.md` (Local mode, container limits), `04-security.md` (Local mode,
+container section), `00-product.md` (NFR-P1, NFR-P2, NFR-P4, NFR-P6), ADR-0002.
 
 ## Scope
 
 In:
-- `web/auth.py` — scrypt hashing helpers; `python -m ldlp hash-password` (prompts twice, prints the
-  hash); HMAC-signed stateless session cookie; `GET/POST /login`, `POST /logout`; per-IP login
-  throttling; auth middleware (pages → redirect to `/login`, API/SSE → `401`).
-- `static/login.html` (+ CSS reuse, no inline script) — password field, "Remember me for 30 days"
-  (checked by default), clear error text.
-- `web/security.py` — security headers middleware (CSP etc.), Origin/Referer check for state-changing
-  requests, request body size limits, SSRF guard used by `/api/probe` and `/api/jobs` (resolve host,
-  reject private/loopback/link-local/multicast/reserved/metadata addresses for IPv4 and IPv6).
-- Config: `LDLP_PASSWORD_HASH`, `LDLP_SECRET_KEY`, `LDLP_SECURE_COOKIES`, `LDLP_SSRF_GUARD`. The app
-  refuses to start without a password hash and secret unless an explicit dev flag is set.
-- Test configuration allow-lists the local test server so the Phase 2 integration test still passes.
+- `deploy/Dockerfile` (multi-stage):
+  - build stage: uv image, `uv sync --frozen --no-dev --compile-bytecode` into `/app/.venv`;
+  - runtime: `python:3.14-slim` + static ffmpeg/ffprobe (yt-dlp FFmpeg-Builds, pinned release) +
+    `COPY --from=denoland/deno:bin-<pinned> /deno /usr/local/bin/deno` + the venv + `src`;
+  - non-root user 10001; `LDLP_DATA_DIR=/data`, `LDLP_HOST=0.0.0.0`; `HEALTHCHECK` with Python's urllib;
+  - `CMD` runs uvicorn with the flags in `05-ops.md`.
+- `deploy/compose.yaml` — service `ldlp`:
+  - `ports: ["127.0.0.1:8000:8000"]` (loopback only);
+  - `LDLP_AUTH=off` (takes effect from Phase 8; set now so local mode stays login-free);
+  - volume `ldlp-data:/data`;
+  - limits and hardening: `mem_limit: 512m`, `cpus: 1.0`, `read_only: true`, `tmpfs: /tmp`,
+    `cap_drop: [ALL]`, `security_opt: [no-new-privileges:true]`;
+  - `restart: unless-stopped`.
+- `.dockerignore` (keep the build context small: no `.venv`, `.git`, `data`, `docs`, `tests`).
+- `ldlp/__main__.py` puts `<data>/pylib` first on `sys.path` before anything imports `yt_dlp`
+  (prepares Phase 5's in-app updater; harmless when the folder doesn't exist).
+- Worker behaviour on Linux verified inside the container: `forkserver` with yt-dlp preloaded;
+  cancel signals the process group.
+- `docs/perf.md` with the measurements; complete the Local mode section of `05-ops.md` and the
+  README's "Running locally" section.
 
-Out: cookies.txt/proxy settings (P6), option guard (P7).
+Out: Caddy, HTTPS, server compose overrides, login (VPS track: Phases 8–9); in-app yt-dlp update (P5).
 
 ## Acceptance criteria
 
-- [ ] Without a session: `GET /` → `302 /login`; `POST /api/probe` and the SSE endpoint → `401`.
-- [ ] Correct password → session cookie with `HttpOnly`, `Secure`, `SameSite=Lax`, 30-day expiry;
-      sessions survive a server restart and are invalidated when the secret changes; logout clears it.
-- [ ] The 6th wrong password within 15 minutes → `429` with `Retry-After`.
-- [ ] A `POST` with a foreign `Origin` → `403`.
-- [ ] The full UI works under the CSP (no console CSP violations).
-- [ ] The SSRF guard rejects `http://127.0.0.1/`, `http://169.254.169.254/`, `http://10.0.0.1/`,
-      `http://[::1]/`, and hostnames resolving to them; YouTube links pass.
-- [ ] Tests cover all of the above. Lint, format and tests pass.
+- [ ] `docker compose -f deploy/compose.yaml up -d --build` brings the container up `healthy`;
+      `http://127.0.0.1:8000` serves the tool. The port isn't reachable from another device on the LAN
+      (check `docker port` shows `127.0.0.1:8000`).
+- [ ] The full primary flow works in Thorium against the container, including the immediate save
+      dialog (`http://127.0.0.1` is a secure context) and live progress.
+- [ ] Cancel inside the container stops the worker and ffmpeg within 3 s (no leftover processes in
+      `docker top`).
+- [ ] The container runs as uid 10001 with a read-only root filesystem; the job and cache folders work
+      on the volume.
+- [ ] The container restarts automatically after `docker kill` (restart policy) and after a reboot
+      (with Docker Desktop set to start on sign-in).
+- [ ] Measured and recorded in `docs/perf.md` under `cpus: 1, mem_limit: 512m`:
+  - idle memory after one probe **≤ 80 MB**;
+  - peak during one audio job (cgroup `memory.peak`) **≤ 300 MB**;
+  - cold and warm probe latency;
+  - image size.
+
+  If a budget is missed, record it and either apply the mitigation in ADR-0002 (move probes into
+  workers) or open a spec change.
+- [ ] Lint, format and tests pass. Merged to `main` and tagged `v0.2.0`.
 
 ## Commits (suggested)
 
-`feat(auth): add password hashing and hash-password command` · `feat(auth): add signed session cookie and login page` ·
-`feat(auth): throttle failed logins` · `feat(core): add security headers and origin check` ·
-`feat(core): add ssrf guard for submitted links` · `test(auth): cover login, session and guard behaviour`
+`build(deploy): add multi-stage dockerfile` · `build(deploy): add local compose service with resource limits` ·
+`feat(core): load updated yt-dlp from the data folder first` · `perf: record container memory and latency measurements` ·
+`docs: describe running the tool in docker locally`

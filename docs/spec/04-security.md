@@ -1,7 +1,7 @@
 # 04 — Security
 
-Status: **Accepted** (2026-12-12). Controls are built in Phase 4, except the option guard (Phase 7)
-and cookies storage (Phase 6).
+Status: **Accepted** (2026-12-12). Controls are built in Phase 8, except the option guard (Phase 6)
+and cookies storage (Phase 5).
 
 ## Threat model
 
@@ -15,9 +15,27 @@ and cookies storage (Phase 6).
 
 Actors: anonymous internet users and bots scanning the VPS; malicious web pages the user visits.
 
+## Local mode (ADR-0010, baseline built in Phase 3)
+
+Until the VPS is bought, the app runs in Docker Desktop on the owner's PC with no login. The
+container's port is published **on `127.0.0.1` only** (`127.0.0.1:8000:8000`), so other devices on the
+home network can't reach it. The remaining threat is other websites open in the same browser sending
+requests to `127.0.0.1`, through CSRF or DNS rebinding. Controls:
+
+- `Host` header must be `127.0.0.1[:port]`, `localhost[:port]`, or a name listed in
+  `LDLP_ALLOWED_HOSTS`; anything else gets `400`. This blocks DNS rebinding.
+- `Origin` (fallback `Referer`) must match the host on every `POST`/`PUT`/`DELETE`; otherwise `403`.
+- API `POST`s require `Content-Type: application/json`. Foreign pages can't send that without a
+  CORS preflight, and the app never answers preflights.
+- The dev server (native Windows) binds to `127.0.0.1` by default.
+
 ## Controls
 
-### Authentication (Phase 4)
+### Authentication (Phase 8, VPS track)
+- Controlled by `LDLP_AUTH` (default `required`): with `required` the app refuses to start without
+  `LDLP_PASSWORD_HASH` and `LDLP_SECRET_KEY`. The local compose file sets `LDLP_AUTH=off` explicitly,
+  next to the loopback-only port mapping. The bind address can't decide this, because inside a
+  container the app always listens on `0.0.0.0`.
 - Single user. Password hash in `LDLP_PASSWORD_HASH`, generated with `python -m ldlp hash-password`
   using stdlib `hashlib.scrypt` (n=2^14, r=8, p=1, 16-byte salt), compared in constant time.
 - Session: stateless cookie `ldlp_session` = payload (issued-at, expiry) + HMAC-SHA256 with
@@ -28,11 +46,11 @@ Actors: anonymous internet users and bots scanning the VPS; malicious web pages 
 - Everything except `/healthz`, `/login` and the login page's assets requires a session.
   Pages redirect to `/login`; API and SSE return `401`.
 
-### CSRF (Phase 4)
-- `SameSite=Lax` plus an `Origin` (fallback `Referer`) check on every `POST`/`PUT`/`DELETE`: it must
-  match the request host, else `403`.
+### CSRF (Origin check in Phase 3, cookie in Phase 8)
+- `SameSite=Lax` session cookie (Phase 8) plus the `Origin` (fallback `Referer`) check on every
+  `POST`/`PUT`/`DELETE` (Phase 3, see Local mode): it must match the request host, else `403`.
 
-### Response headers (Phase 4)
+### Response headers (Phase 8)
 - `Content-Security-Policy: default-src 'self'; img-src 'self' https://i.ytimg.com data:;
   style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none';
   form-action 'self'`
@@ -41,7 +59,7 @@ Actors: anonymous internet users and bots scanning the VPS; malicious web pages 
 - HSTS is set at Caddy.
 - No inline scripts or styles anywhere in the frontend (required by the CSP).
 
-### SSRF guard (Phase 4)
+### SSRF guard (Phase 8)
 - Only `http` and `https` URLs.
 - The URL's host is resolved; if any address is private, loopback, link-local, multicast, reserved,
   or a cloud-metadata address (IPv4 and IPv6), the request is rejected with `invalid_url`.
@@ -49,7 +67,7 @@ Actors: anonymous internet users and bots scanning the VPS; malicious web pages 
 - Residual risk: redirects followed by yt-dlp's generic extractor. Accepted because every request is
   authenticated.
 
-### yt-dlp option guard (Phase 7)
+### yt-dlp option guard (Phase 6)
 The server always controls: output template and paths, cookie file, logger, progress/postprocessor
 hooks, cache dir, ffmpeg location. User-supplied options are parsed with `yt_dlp.parse_options()`
 and rejected if they include any of:
@@ -66,11 +84,11 @@ Denied options are shown disabled in the catalog with the reason.
 - Job IDs are 128-bit random (`secrets.token_urlsafe(16)`); the file endpoint only serves the path
   the job recorded, never a user-supplied path.
 - Cookies file stored at `/data/secrets/cookies.txt` with mode `0600`, never returned to the browser
-  (Phase 6).
+  (Phase 5).
 - Limits: JSON bodies ≤ 64 KB, cookies upload ≤ 1 MB, `max_filesize` from config, free-disk check
   before each job.
 
-### Container (Phase 5)
+### Container (Phase 4, both Docker modes)
 - Runs as a non-root user (uid 10001), read-only root filesystem, `tmpfs` for `/tmp`,
   `cap_drop: [ALL]`, `security_opt: [no-new-privileges:true]`, memory and CPU limits.
 - Only Caddy is published to the internet; the app listens on the internal Docker network.
