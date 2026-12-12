@@ -43,4 +43,5 @@ uv run ruff check
 - [Security](docs/spec/04-security.md)
 - [Operations](docs/spec/05-ops.md)
 - [Phase plan](docs/spec/phases/)
+- [Session handoff log](HANDOFF.md)
 - [Contributing](CONTRIBUTING.md)

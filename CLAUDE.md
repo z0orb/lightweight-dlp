@@ -17,10 +17,19 @@ Spec-Driven Development: **the specs in `docs/spec/` are the source of truth.**
    tiny frontend) and Usability (clear at a glance, minimal interactions, advanced options hidden).
    Check the budgets in `docs/spec/00-product.md` (NFR-*) before adding dependencies or UI.
 4. Do not add runtime dependencies beyond ADR-1 without writing a new ADR in `docs/adr/`.
+5. **`HANDOFF.md` is mandatory in every session**, whether it's a phase, a fix or a question that
+   changed something:
+   - **Start:** before anything else, read `HANDOFF.md` (its *Current state* and the newest session
+     entry).
+   - **End:** before finishing, update `HANDOFF.md`. Refresh *Current state* and add a new entry at the
+     top of *Sessions* using the template at the bottom of the file. Commit it as
+     `docs: update handoff for session N`.
+   - This applies even when the session stops early or its work is unfinished: record what is left open.
 
 ## Session protocol (one phase = one session)
 
-1. Read, in order: this file → `docs/progress.md` → `docs/spec/phases/phase-N.md` → the specs it references.
+1. Read, in order: `HANDOFF.md` → this file → `docs/progress.md` → `docs/spec/phases/phase-N.md` →
+   the specs it references.
 2. Create a branch `phase/<n>-<slug>` from `main`.
 3. Implement only that phase's scope. If the design must change, update the spec/ADR in the same phase
    (`docs(spec): ...` commit) — never let code and spec drift.
@@ -30,6 +39,7 @@ Spec-Driven Development: **the specs in `docs/spec/` are the source of truth.**
 6. Update `docs/progress.md`: status, deviations from the spec, notes for the next phase.
 7. Merge into `main` (`git merge --no-ff`), tag milestones (`v0.1.0` after Phase 3, `v0.2.0` after
    Phase 4, `v1.0.0` after Phase 7; the VPS track gets the next minor version).
+8. Update `HANDOFF.md` (hard rule 5) and commit it — always the last step of the session.
 
 ## Phase order (ADR-0010)
 
@@ -53,4 +63,6 @@ uv run ruff check; uv run ruff format    # lint / format
 - `tests/{unit,integration,fixtures}` — pytest suites
 - `docs/spec/` — product, architecture, API, UX, security, ops specs + per-phase specs
 - `docs/adr/` — architecture decision records
+- `HANDOFF.md` — session-by-session log and the current state; `docs/progress.md` — phase status and
+  acceptance records
 - `deploy/` — Dockerfile and local compose (Phase 4); server overrides and Caddy (Phase 9)
