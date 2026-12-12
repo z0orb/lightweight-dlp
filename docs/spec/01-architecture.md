@@ -152,5 +152,5 @@ always set by the server.
 
 - Runtime: `starlette`, `uvicorn[standard]`, `yt-dlp[default]` (includes `yt-dlp-ejs`, `mutagen`,
   `brotli`, `certifi`, `websockets`, `pycryptodomex`).
-- Dev: `pytest`, `httpx`, `ruff`.
+- Dev: `pytest`, `httpx2` (required by Starlette's `TestClient` since Starlette 1.10), `ruff`.
 - System: ffmpeg/ffprobe, Deno ≥ 2.3.

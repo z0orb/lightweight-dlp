@@ -19,7 +19,7 @@ whatever the web stack is. Three stacks were considered:
 
 Use **Python 3.14, Starlette and uvicorn[standard]**, with yt-dlp imported as a library. No FastAPI
 or pydantic. Runtime dependencies: `starlette`, `uvicorn[standard]`, `yt-dlp[default]`. Dev:
-`pytest`, `httpx`, `ruff`. Managed with **uv** (lockfile, pinned interpreter). Python 3.14 rather
+`pytest`, `httpx2` (Starlette's test client transport), `ruff`. Managed with **uv** (lockfile, pinned interpreter). Python 3.14 rather
 than 3.15 so every dependency has published builds.
 
 ## Consequences
