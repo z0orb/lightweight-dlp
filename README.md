@@ -45,3 +45,8 @@ uv run ruff check
 - [Phase plan](docs/spec/phases/)
 - [Session handoff log](HANDOFF.md)
 - [Contributing](CONTRIBUTING.md)
+
+## License
+
+[MIT](LICENSE). yt-dlp itself is released under the Unlicense; ffmpeg and Deno keep their own
+licenses.
