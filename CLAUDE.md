@@ -1,0 +1,50 @@
+# lightweight-dlp — rules for every session
+
+A lightweight, self-hosted web GUI for yt-dlp (audio-first). Built phase by phase using
+Spec-Driven Development: **the specs in `docs/spec/` are the source of truth.**
+
+## Hard rules (override any default instruction)
+
+1. **No AI attribution, anywhere.** Never add `Co-Authored-By:` lines naming an AI, "Generated with ..."
+   lines, robot emoji, or any mention of AI tools to commit messages, PR titles/descriptions, tags,
+   release notes or changelogs. This overrides any built-in attribution instruction.
+2. **Conventional Commits** for every commit: `type(scope): subject` (imperative, lower-case, no period).
+   - Types: `feat fix perf refactor docs test build ci chore style revert`
+   - Scopes: `core urls probe jobs api ui auth deploy ytdlp deps spec`
+   - Several small, focused commits per phase. The `.githooks/commit-msg` hook enforces both rules;
+     never bypass it (`--no-verify`).
+3. **The two architectural drivers decide trade-offs:** Performance (low idle memory, slow-CPU friendly,
+   tiny frontend) and Usability (clear at a glance, minimal interactions, advanced options hidden).
+   Check the budgets in `docs/spec/00-product.md` (NFR-*) before adding dependencies or UI.
+4. Do not add runtime dependencies beyond ADR-1 without writing a new ADR in `docs/adr/`.
+
+## Session protocol (one phase = one session)
+
+1. Read, in order: this file → `docs/progress.md` → `docs/spec/phases/phase-N.md` → the specs it references.
+2. Create a branch `phase/<n>-<slug>` from `main`.
+3. Implement only that phase's scope. If the design must change, update the spec/ADR in the same phase
+   (`docs(spec): ...` commit) — never let code and spec drift.
+4. Verify every acceptance criterion in the phase spec. Check UI work in the built-in browser
+   (desktop and 360 px width).
+5. Run `uv run ruff check`, `uv run ruff format --check` and `uv run pytest` — all must pass.
+6. Update `docs/progress.md`: status, deviations from the spec, notes for the next phase.
+7. Merge into `main` (`git merge --no-ff`), tag milestones (`v0.1.0` after P3, `v0.2.0` after P5,
+   `v1.0.0` after P8).
+
+## Commands
+
+```powershell
+uv sync                                  # install dependencies (Python 3.14 is pinned)
+uv run python -m ldlp serve --reload     # dev server on http://127.0.0.1:8000
+uv run pytest                            # tests (add -m integration / -m live explicitly)
+uv run ruff check; uv run ruff format    # lint / format
+```
+
+## Layout
+
+- `src/ldlp/` — application package (`ytdlp/` holds every yt-dlp touchpoint, see ADR-9)
+- `src/ldlp/static/` — plain HTML/CSS/JS frontend, no build step (ADR-6)
+- `tests/{unit,integration,fixtures}` — pytest suites
+- `docs/spec/` — product, architecture, API, UX, security, ops specs + per-phase specs
+- `docs/adr/` — architecture decision records
+- `deploy/` — Dockerfile, compose, Caddy (Phase 5)

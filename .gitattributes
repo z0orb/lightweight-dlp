@@ -1,0 +1,14 @@
+# Normalize line endings: everything is LF (scripts run inside Linux containers),
+# except PowerShell scripts, which Windows expects with CRLF.
+* text=auto eol=lf
+*.ps1 text eol=crlf
+
+# Binary fixtures
+*.png binary
+*.jpg binary
+*.webp binary
+*.mp3 binary
+*.m4a binary
+*.opus binary
+*.webm binary
+*.wav binary
