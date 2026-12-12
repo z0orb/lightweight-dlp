@@ -5,9 +5,13 @@ import logging
 import re
 
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 
+from ldlp.jobs.manager import JobManager
+from ldlp.jobs.models import Job, JobState
 from ldlp.urls import InvalidUrl, normalize
+from ldlp.web import sse
+from ldlp.web.delivery import FileDelivery
 from ldlp.ytdlp.errors import LdlpError
 from ldlp.ytdlp.probe import ProbeService
 
@@ -15,6 +19,7 @@ log = logging.getLogger("ldlp.api")
 
 MAX_BODY = 16 * 1024
 _LANG = re.compile(r"[A-Za-z0-9-]{1,20}")
+_PROBE_ID = re.compile(r"p_[A-Za-z0-9_-]{1,32}")
 
 
 def error_response(error: LdlpError) -> JSONResponse:
@@ -61,3 +66,104 @@ async def probe(request: Request) -> JSONResponse:
         log.exception("probe crashed")
         return error_response(LdlpError("internal"))
     return JSONResponse(result)
+
+
+# --- jobs (Phase 2) ----------------------------------------------------------------------------
+
+
+def _job(request: Request) -> Job:
+    manager: JobManager = request.app.state.jobs
+    job = manager.get(request.path_params["job_id"])
+    if job is None:
+        raise LdlpError("not_found")
+    return job
+
+
+def _url_for(job: Job, what: str) -> str:
+    return f"/api/jobs/{job.id}/{what}"
+
+
+async def create_job(request: Request) -> JSONResponse:
+    """``POST /api/jobs`` — validate, prepare the job folder and queue the download."""
+    manager: JobManager = request.app.state.jobs
+    try:
+        body = await _json_body(request)
+        probe_id, url = body.get("probe_id"), body.get("url")
+        if (probe_id is None) == (url is None):
+            raise LdlpError("bad_request", "send either probe_id or url")
+        if probe_id is not None:
+            if not (isinstance(probe_id, str) and _PROBE_ID.fullmatch(probe_id)):
+                raise LdlpError("bad_request", "probe_id is malformed")
+        else:
+            try:
+                link = normalize(url)
+            except InvalidUrl as exc:
+                raise LdlpError("invalid_url", str(exc)) from None
+            if link.is_playlist_only:
+                raise LdlpError("playlist_unsupported")
+            url = link.canonical
+        job = await manager.create(
+            option_id=body.get("option_id"),
+            options=body.get("options"),
+            probe_id=probe_id,
+            url=url,
+        )
+    except LdlpError as exc:
+        return error_response(exc)
+    except Exception:
+        log.exception("creating a job crashed")
+        return error_response(LdlpError("internal"))
+    return JSONResponse(
+        {
+            "job_id": job.id,
+            "events_url": _url_for(job, "events"),
+            "file_url": _url_for(job, "file"),
+            "suggested_name": job.suggested_name,
+        },
+        status_code=202,
+    )
+
+
+async def get_job(request: Request) -> JSONResponse:
+    """``GET /api/jobs/{id}`` — a snapshot of the job."""
+    try:
+        return JSONResponse(_job(request).snapshot())
+    except LdlpError as exc:
+        return error_response(exc)
+
+
+async def job_events(request: Request) -> Response:
+    """``GET /api/jobs/{id}/events`` — Server-Sent Events."""
+    try:
+        job = _job(request)
+    except LdlpError as exc:
+        return error_response(exc)
+    return sse.job_events(job, sse.last_event_id(request))
+
+
+async def job_file(request: Request) -> Response:
+    """``GET /api/jobs/{id}/file`` — the finished file as an attachment."""
+    manager: JobManager = request.app.state.jobs
+    try:
+        job = _job(request)
+        if job.state.is_active:
+            raise LdlpError("not_ready")
+        path = job.file_path
+        if job.state not in (JobState.READY, JobState.DELIVERED) or path is None:
+            raise LdlpError("expired")
+        if not path.is_file():
+            raise LdlpError("expired")
+    except LdlpError as exc:
+        return error_response(exc)
+    return FileDelivery(path, job.filename or path.name, lambda: manager.mark_delivered(job))
+
+
+async def delete_job(request: Request) -> Response:
+    """``DELETE /api/jobs/{id}`` — cancel a running job or discard a finished one."""
+    manager: JobManager = request.app.state.jobs
+    try:
+        job = _job(request)
+        await manager.cancel(job)
+    except LdlpError as exc:
+        return error_response(exc)
+    return Response(status_code=204)

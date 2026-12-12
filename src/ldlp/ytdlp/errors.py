@@ -55,6 +55,9 @@ ERRORS: dict[str, tuple[int, str, str]] = {
         "The page fetches it again automatically.",
     ),
     "invalid_option": (422, "That option isn't allowed.", "See the reason next to the option."),
+    "not_found": (404, "This download doesn't exist.", "Start the download again."),
+    "not_ready": (409, "The file isn't ready yet.", "Wait until the download has finished."),
+    "expired": (410, "The file is no longer available.", "Start the download again."),
     "cancelled": (499, "Download cancelled.", ""),  # only sent as an SSE event, never as HTTP
     "internal": (500, "Something went wrong on the server.", "Open Details and copy the log."),
 }
