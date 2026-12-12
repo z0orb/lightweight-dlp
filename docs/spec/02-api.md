@@ -15,6 +15,9 @@ Status: **Accepted** (2026-12-12). Same-origin JSON API used only by the bundled
 { "error": { "code": "bot_check", "message": "YouTube wants this server to prove it isn't a bot.", "hint": "Add a cookies file in Settings, or try again later." } }
 ```
 
+  An optional `"detail"` carries the raw yt-dlp message (≤ 500 characters) for the error's
+  "Details" view.
+
 ## Endpoints
 
 ### `GET /healthz`
@@ -26,6 +29,9 @@ Request:
 ```json
 { "url": "https://www.youtube.com/watch?v=FUyIG3jXTwg&list=RDFUyIG3jXTwg&index=3", "playlist": false }
 ```
+
+Optional `"lang": "de"` asks for the audio options of another audio language (one of `languages[].code`).
+It is answered from the cache without a new extraction; an unknown code falls back to the default.
 
 Response `200`:
 ```json
@@ -44,18 +50,38 @@ Response `200`:
   ],
   "video": [
     { "id": "v:1080:mp4", "label": "1080p60", "detail": "H.264 + AAC", "ext": "mp4",
-      "size": 98000000, "size_estimated": false, "best": true, "group": "primary" }
+      "size": 98000000, "size_estimated": false, "best": true, "group": "primary",
+      "alt": { "mkv": { "detail": "AV1 + Opus", "size": 61000000, "size_estimated": false },
+               "webm": { "detail": "VP9 + Opus", "size": 72000000, "size_estimated": false } } }
   ],
   "containers": ["mp4", "mkv", "webm"],
   "languages": [],
+  "lang": null,
   "warnings": []
 }
 ```
 
 - `group`: `primary` rows are shown by default (≤ 5), `more` rows sit behind "More formats".
+- `size` is in bytes; it is `null` only when neither a file size nor a duration is known (some direct
+  file links). `size_estimated: true` means the UI prefixes it with "~".
+- Audio rows: the best original stream (`best: true`, always first), the best AAC stream when it
+  differs, MP3 320/192 (all `primary`), then other original streams and the remaining conversions
+  (`more`). A conversion to a codec that already exists as an original stream is left out.
+- Video rows: one per resolution, highest first and `best`. `id`, `detail` and `size` are for MP4;
+  `alt` holds the same for MKV and WebM (`null`: that container isn't available at this resolution,
+  e.g. no VP9 stream for WebM). The client swaps the id's container part when the user picks one.
+  A file whose codecs are unknown (direct links) gets a single row `v:best:<ext>` and
+  `containers: ["<ext>"]` (kept as it is, no remux).
+- Several audio languages: `languages` lists them (`[{ "code": "en", "label": "English",
+  "original": true }, …]`, original first), `lang` is the language the audio rows are for (the original
+  by default). Otherwise `languages` is `[]` and `lang` is `null`. Phase 2: jobs take the chosen
+  language as `options.lang` for converted audio and video rows (original-stream ids already name it).
+- `warnings`: up to 5 yt-dlp warnings, as plain strings.
 - `kind: "playlist"` responses (Phase 7) add `playlist: {id, title, count, items:[{index,id,title,duration}]}`
   and use generic audio/video options.
-- Errors: `400 invalid_url`, `422` for extraction failures (codes below), `503` if the probe pool is saturated.
+- Errors: `400 invalid_url` / `bad_request`, `422` for extraction failures (codes below) and for
+  playlist links until Phase 7 (`playlist_unsupported`, also for `"playlist": true`), `502 network`,
+  `503 busy` with `Retry-After: 5` if too many extractions are waiting (4 per probe thread).
 
 ### `POST /api/jobs` (Phase 2)
 
@@ -120,7 +146,9 @@ discards a finished one. Deletes the job folder. `204`.
 
 | Code | HTTP | Message (shown to the user) | Hint |
 |---|---|---|---|
+| `bad_request` | 400 | The request was malformed. | Reload the page and try again. |
 | `invalid_url` | 400 | That doesn't look like a link. | Paste a full link starting with https:// |
+| `playlist_unsupported` | 422 | Playlist links aren't supported yet. | Paste a link to a single video. (until Phase 7) |
 | `unsupported` | 422 | yt-dlp doesn't support this site or link. | Check the link, or try the page the video is on. |
 | `unavailable` | 422 | This video isn't available. | It may have been removed or blocked. |
 | `private` | 422 | This video is private. | Only the uploader can see it. |
@@ -131,6 +159,7 @@ discards a finished one. Deletes the job folder. `204`.
 | `network` | 502 | Couldn't reach the site. | Check the server's connection and try again. |
 | `too_large` | 422 | The file is larger than the server's limit. | Pick a smaller format. |
 | `disk_full` | 507 | The server is low on disk space. | Try again later or free up space. |
+| `busy` | 503 | The server is busy getting other videos. | Try again in a moment. |
 | `probe_expired` | 404 | The video info has expired. | The page fetches it again automatically. |
 | `invalid_option` | 422 | That option isn't allowed. | See the reason next to the option. |
 | `cancelled` | — | Download cancelled. | — |
