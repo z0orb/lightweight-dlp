@@ -15,18 +15,75 @@ did, what it left open, and what the next session needs to know.
 
 | | |
 |---|---|
-| Last session | Session 2 — 2026-12-12 (GitHub repo + license, Phase 1) |
-| Branch | `main`, clean, pushed to `origin` (`git@github.com:z0orb/lightweight-dlp.git`) |
+| Last session | Session 3 — 2026-12-12 (Phase 2) |
+| Branch | `main`, clean. **Not pushed:** 11 commits ahead of `origin/main` (Phase 2 + this handoff), waiting for the owner's OK |
 | Repository | <https://github.com/z0orb/lightweight-dlp> — public, MIT license |
-| Phases done | Phase 0, Phase 1 |
-| **Next** | **Phase 2 — Job engine, progress streaming & file delivery** → `docs/spec/phases/phase-2.md` |
-| How the tool runs | No UI yet. `POST /api/probe` works on the dev server (`uv run python -m ldlp serve`). Daily use will be Docker Desktop at `http://127.0.0.1:8000` from Phase 4 (ADR-0010) |
-| Dev environment | Windows 11, uv 0.13, Python 3.14.10 (uv-managed, outside AppData), Deno 2.9.9, ffmpeg 9.1 (both on PATH now), yt-dlp 2026.12.06, Docker Desktop installed (not used yet) |
+| Phases done | Phase 0, Phase 1, Phase 2 |
+| **Next** | **Phase 3 — Primary-flow UI (MVP)** → `docs/spec/phases/phase-3.md` (tag `v0.1.0` after it) |
+| How the tool runs | No UI yet. On the dev server (`uv run python -m ldlp serve`) the whole API works: `POST /api/probe` → `POST /api/jobs` → SSE progress → file download. Daily use will be Docker Desktop at `http://127.0.0.1:8000` from Phase 4 (ADR-0010) |
+| Dev environment | Windows 11, uv 0.13, Python 3.14.10 (uv-managed, outside AppData), Deno 2.9.9, ffmpeg 9.1 (both on PATH), yt-dlp 2026.12.06, Docker Desktop installed (not used yet) |
 | Blockers | None |
 
 ---
 
 ## Sessions (newest first)
+
+### Session 3 — 2026-12-12 — Phase 2 (job engine, progress streaming, file delivery)
+
+**Goal:** implement Phase 2 per `docs/spec/phases/phase-2.md`: download jobs in isolated worker
+processes, live progress over SSE, and delivery of the finished file.
+
+**What was done**
+1. **Built on `phase/2-jobs`**, merged with `--no-ff`:
+   - `jobs/models.py` (state machine, 500-event ring buffer), `ytdlp/params.py` (option id → yt-dlp
+     params), `ytdlp/download.py` (the yt-dlp side of a job), `jobs/worker.py` (child process,
+     pipe protocol, process-tree kill), `jobs/manager.py` (slots, FIFO line, reader threads,
+     cancel), `jobs/janitor.py`.
+   - `web/sse.py`, `web/delivery.py`, and the five job endpoints in `web/api.py`.
+2. **Tests:** 439 unit tests (225 new). New offline integration tests (`-m integration`): an MP3
+   job, a job from a url, and cancel during download and during conversion. A live job test
+   (`-m live`).
+3. **Every acceptance criterion met.** Records are in `docs/progress.md` → Phase 2. Cancel on
+   Windows stops the worker and `ffmpeg.exe` in 0.2–0.3 s.
+4. **Specs updated** where the build added detail: `02-api.md` (jobs contract, event rules, new
+   error codes), `01-architecture.md`, and a note in ADR-0003.
+5. Smoke-tested a real YouTube job through `python -m ldlp serve --reload`; it worked.
+
+**Commits:** `1567aa8` feat(jobs): add job model and state machine · `f6e25bd` feat(ytdlp): map job
+options to yt-dlp params · `2dd0e06` feat(ytdlp): run a download from the cached probe info ·
+`9318b17` feat(jobs): add janitor and disk guard · `db17645` feat(jobs): run downloads in isolated
+worker processes · `6f740da` feat(api): add job endpoints with sse progress and file delivery ·
+`c73217e` test(jobs): add offline end-to-end download test · `89682bf` docs(spec): record job engine
+details from phase 2 · `fd938a8` docs: record phase 2 results · `278cd52` merge · plus this
+handoff commit. Each commit passes tests and lint on its own.
+
+**Decisions by the user:** none.
+
+**Gotchas found**
+- **Windows pipe-handle quirk:** CPython keeps a duplicate of a pipe handle in the parent until the
+  spawned child unpickles it. A worker killed during startup therefore never produced EOF, and
+  cancel/stop hung. Fixed: the reader thread waits on the pipe *and* `process.sentinel`.
+- **Importing yt-dlp takes ~2.5 s** in a fresh Windows process. `worker.py` imports it only
+  inside `main()`, so fake-worker tests spawn in ~0.4 s. In the container the forkserver preloads it.
+- yt-dlp reports the final move step as `MoveFiles`, not `MoveFilesAfterDownload`.
+- At 360p the music video's best MP4 is format 18, a single file with no merge. The live test
+  uses 144p (`160+140`) to exercise merging.
+- Ruff targets Python 3.14 and writes `except A, B:` without parentheses (PEP 758).
+- Python's `write_text` on Windows writes CRLF. `.gitattributes` normalizes on commit; keep
+  edits LF.
+- Under pytest, a second `conftest.py` in `tests/integration` would collide with
+  `from conftest import …`. Shared helpers live in `tests/integration/e2e.py` instead.
+
+**Left open**
+- **Push:** the 11 new commits on `main` are not pushed yet (owner's OK needed).
+- The app's own loggers (`ldlp.*`) aren't configured, so job and probe INFO lines don't show in the
+  server output (pre-existing; noted for Phase 3/4).
+- The POSIX cancel path is only unit-tested; verify it in the container in Phase 4.
+- Not done: nothing else in Phase 2's scope.
+
+**Next session:** open a session in `C:\Projects\Lightweight-dlp\lightweight-dlp` and prompt
+*"Implement Phase 3 per docs/spec/phases/phase-3.md"*. Read the Phase 2 notes in `docs/progress.md`
+first (event rules, when to close the `EventSource`, `stage.label`, `DELETE` after the save).
 
 ### Session 2 — 2026-12-12 — GitHub repository, license, Phase 1
 
