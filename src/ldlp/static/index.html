@@ -4,12 +4,112 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark light">
+  <meta name="referrer" content="no-referrer">
   <title>lightweight-dlp</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
-  <main>
-    <h1>lightweight-dlp</h1>
-    <p>Under construction. The download interface arrives in Phase 3.</p>
-  </main>
+<!-- icons -->
+<header class="col top">
+  <h1 class="brand"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>lightweight-dlp</h1>
+</header>
+
+<main class="col stack">
+  <form id="link-form" class="link" novalidate>
+    <label for="url" class="sr-only">Video link</label>
+    <div class="field">
+      <svg class="icon" aria-hidden="true"><use href="#i-link"/></svg>
+      <input id="url" name="url" type="text" inputmode="url" autocomplete="off" autocapitalize="off"
+             spellcheck="false" enterkeyhint="go" placeholder="Paste a link — or press Ctrl+V anywhere" autofocus>
+    </div>
+    <div id="probe-bar" class="bar bar-thin is-indeterminate" hidden><span></span></div>
+    <p id="link-status" class="meta link-status" aria-live="polite"></p>
+  </form>
+
+  <section id="ready" class="card stack" hidden aria-labelledby="media-title">
+    <div class="media">
+      <img id="thumb" class="thumb" width="128" height="72" alt="" loading="lazy" decoding="async">
+      <div class="media-text">
+        <h2 id="media-title" class="title"></h2>
+        <p id="media-meta" class="meta"></p>
+      </div>
+    </div>
+    <form id="format-form" class="stack">
+      <fieldset class="seg">
+        <legend class="sr-only">Download type</legend>
+        <label><input type="radio" name="type" value="audio" checked><span><svg class="icon" aria-hidden="true"><use href="#i-music"/></svg>Audio</span></label>
+        <label><input type="radio" name="type" value="video"><span><svg class="icon" aria-hidden="true"><use href="#i-video"/></svg>Video</span></label>
+      </fieldset>
+      <div id="lang-row" class="inline-field" hidden>
+        <label for="lang">Audio language</label>
+        <select id="lang"></select>
+      </div>
+      <fieldset id="container-seg" class="seg seg-small" hidden>
+        <legend>Container</legend>
+        <div id="containers" class="seg-items"></div>
+      </fieldset>
+      <fieldset class="formats">
+        <legend id="formats-legend" class="sr-only">Format</legend>
+        <div id="rows" class="rows"></div>
+        <details id="more" class="more" hidden>
+          <summary><svg class="icon chev" aria-hidden="true"><use href="#i-chevron"/></svg>More formats</summary>
+          <div id="rows-more" class="rows"></div>
+        </details>
+      </fieldset>
+      <button id="download" class="btn btn-primary btn-block" type="submit">
+        <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span id="download-text">Download</span>
+      </button>
+    </form>
+  </section>
+
+  <section id="work" class="card stack" hidden aria-labelledby="work-title">
+    <h2 id="work-title" class="title"></h2>
+    <ol id="steps" class="steps" aria-label="Steps"></ol>
+    <div id="bar" class="bar" role="progressbar" aria-labelledby="work-status" aria-valuemin="0" aria-valuemax="100"><span id="bar-fill"></span></div>
+    <div>
+      <p id="work-status" class="status"></p>
+      <p id="work-stats" class="meta"></p>
+    </div>
+    <p id="announce" class="sr-only" aria-live="polite"></p>
+    <div class="actions">
+      <button id="cancel" class="btn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>Cancel</button>
+    </div>
+  </section>
+
+  <section id="done" class="card stack center" hidden aria-labelledby="done-title">
+    <div class="done-mark" aria-hidden="true"><svg class="icon"><use href="#i-check"/></svg></div>
+    <h2 id="done-title" class="title">Download complete</h2>
+    <p id="done-file" class="meta done-file"></p>
+    <div><button id="again" class="btn btn-primary" type="button">Download another</button></div>
+  </section>
+
+  <section id="error" class="card stack" hidden>
+    <div class="err" role="alert">
+      <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
+      <div>
+        <p id="err-msg" class="err-msg"></p>
+        <p id="err-hint" class="meta"></p>
+      </div>
+    </div>
+    <div class="actions">
+      <button id="retry" class="btn btn-primary" type="button">Try again</button>
+      <button id="err-copy" class="btn btn-ghost" type="button"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>Copy log</button>
+    </div>
+  </section>
+
+  <details id="details" class="details" hidden>
+    <summary><svg class="icon chev" aria-hidden="true"><use href="#i-chevron"/></svg>Details</summary>
+    <div class="log-wrap">
+      <button id="copy-log" class="btn btn-small" type="button"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>Copy log</button>
+      <pre id="log" class="log" tabindex="0" aria-label="Log"></pre>
+    </div>
+  </details>
+</main>
+
+<footer class="col foot meta">
+  <span>Drag to bookmarks bar:</span>
+  <a id="bookmarklet" class="bookmarklet" href="/"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>lightweight-dlp</a>
+</footer>
 </body>
 </html>
