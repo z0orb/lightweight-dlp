@@ -13,8 +13,8 @@ VPS is bought, any time after Phase 4.
 | 2 | Job engine, progress streaming & file delivery | Local | **Done** | — |
 | 3 | Primary-flow UI (MVP) | Local | **Done** | `v0.1.0` |
 | 4 | Container & local deployment | Local | **Done** | `v0.2.0` |
-| 5 | YouTube resilience & yt-dlp maintenance | Local | Next | — |
-| 6 | Advanced options (full yt-dlp coverage) | Local | Not started | — |
+| 5 | YouTube resilience & yt-dlp maintenance | Local | **Done** | — |
+| 6 | Advanced options (full yt-dlp coverage) | Local | Next | — |
 | 7 | Playlists, multi-file delivery & polish | Local | Not started | `v1.0.0` |
 | 8 | Access control & hardening | VPS | Waiting for VPS | — |
 | 9 | VPS deployment | VPS | Waiting for VPS | next minor |
@@ -26,6 +26,77 @@ Open a session with `lightweight-dlp/` as the working directory and prompt:
 > Implement Phase N per docs/spec/phases/phase-N.md
 
 ## Log
+
+### Phase 5 — YouTube resilience & yt-dlp maintenance (2026-12-13)
+
+**Acceptance**
+- [x] Versions are shown (app, yt-dlp with "bundled"/"updated in the app", ffmpeg, Deno, Python).
+      In the local container, from the Settings dialog in the built-in browser: **nightly**
+      (2026.12.12.235104) installed with a live pip log, the app restarted by itself and the dialog
+      reconnected showing the new version; **back to stable** (2026.12.12) the same way; **Reset to
+      bundled version** → 2026.12.06 (bundled), `/data/pylib` gone. No rebuild. Docker recorded
+      **exit code 3** for each switch (`docker events … die`); restart policy brought it back.
+- [x] Cookies: a JSON export, a space-separated line, an empty/binary/over-1 MB file are rejected
+      with the reason ("This looks like a JSON export. …", "Line 2 isn't a cookie: it needs 7 fields
+      separated by tabs, it has 1. …"). A valid file: stored `/data/secrets/cookies.txt` mode
+      `600`, folder `700`, owner `ldlp`; a probe in the container used it (yt-dlp wrote YouTube's
+      session cookies back into it, mode still `600`); a download job ran with it; Delete removes it.
+      No endpoint returns the file or a cookie value (checked by test and by `grep` on the live
+      answers).
+- [x] Proxy: set in the dialog against a logging CONNECT proxy on the compose network; **Test** →
+      "The proxy works: YouTube answered in 229 ms"; the probe (`www.youtube.com`) and the
+      download (`*.googlevideo.com`) went through it (proxy log); an unreachable proxy → Test
+      reports the refused connection and a probe fails with `network`. Unit test: a job's worker
+      gets the proxy.
+- [x] `pot` profile up: `PO Token Providers: bgutil:http-2.0.2 (external)` in yt-dlp's verbose
+      header inside the container; Settings shows the provider address and plugin 2.0.2; probes work.
+- [x] Settings: a native modal `<dialog>` (Esc closes, focus stays inside and returns), every
+      control a labelled button/input, keyboard-checked; opened from an error it focuses the
+      section's control. No inline scripts or styles (`grep`, plus the existing markup test).
+      Checked at desktop and 360 px, dark and light.
+- [x] `uv run ruff check`, `uv run ruff format --check`, `uv run pytest` — 636 passed
+      (+ 6 integration/live deselected).
+- Budgets re-measured (`docs/perf.md` → Phase 5): idle after a probe **67.6 MB**, job peak
+  **164 MB**; first page load **18.8 KB** compressed (the dialog's 4.6 KB module loads on first open).
+
+**Deviations from the spec** (written back into `01-architecture.md`, `02-api.md`, `03-ux.md`,
+`04-security.md`, `05-ops.md`, `phase-5.md`, ADR-0011)
+- **Staged switch:** the update installs into `/data/pylib.next` and the next start swaps it in
+  (`ldlp/pylib.py`), so the running process never changes the folder it imports from (yt-dlp loads
+  extractors lazily). Reset is staged the same way instead of deleting `pylib` at once.
+- **Restart without a signal:** the first container test showed exit code **143**: uvicorn re-raises
+  a caught SIGTERM after its graceful shutdown. `serve` now runs `uvicorn.Server` itself and the
+  updater sets `should_exit`, so the process exits with 3 (`--reload` still uses `uvicorn.run`).
+- New setting `LDLP_AUTO_RESTART` (compose: `true`): only then does the app stop itself; dev
+  (Windows) asks for a manual restart. While a restart waits for jobs, new jobs get `503 restarting`.
+- New endpoint `GET /api/system/ytdlp/update?after=N` (polled log); new error codes `restarting`,
+  `update_running`, `update_failed`, `invalid_cookies`, `invalid_proxy`, `setting_locked`.
+- pip runs from the image's system Python (uv's venv has no pip) with `--only-binary :all:`,
+  `--no-cache-dir`, temp files in `/data/cache/pip-tmp` (`/tmp` is a 64 MB tmpfs that counts as
+  memory). The result is imported in a clean interpreter before it's accepted.
+- **Nightly versions:** an installed nightly reports `2026.12.12.235104` (no `.dev0`), so versions
+  are compared numerically and the running channel comes from `yt_dlp.version.CHANNEL` (found in
+  the container: "update available" was wrongly shown right after installing the nightly).
+- Cookies are sent as the raw `PUT` body; the stored file gets the Netscape header if missing.
+  `settings.json` is `0600` too (a proxy can carry a password); the API masks the password.
+- A proxy or cookies change empties the probe cache (stream links are bound to the requesting IP).
+- PO-token plugin outside the venv in `/app/yt-dlp-plugins`, on `sys.path` only with
+  `LDLP_POT_PROVIDER_URL`; profile switched on through `deploy/.env` (ADR-0011).
+- Extra: a dot on ⚙ Settings when an update is available (the page asks `/api/system` once, 2 s
+  after load); errors `bot_check`/`age_restricted` link to Cookies, `geo_blocked` to Proxy.
+
+**Notes for the next phase**
+- Option guard (Phase 6): `--cookies` stays denied (the managed file is the only cookies source).
+  A `--proxy` in the raw flags would override the Settings proxy for that job; decide there whether
+  to allow that.
+- `ldlp.ytdlp.update.running()` / `SystemService.versions()` give the yt-dlp version for the option
+  catalog's cache key (ETag); after an update the process restarts, so a per-process cache is right.
+- The updater's pip installs all of `yt-dlp[default]` into `pylib`, which shadows the venv's copies
+  of `websockets`, `requests`, `urllib3`, `certifi` for the whole app (uvicorn imports
+  `websockets` too). Worked fine here; keep it in mind if something odd shows up after an update.
+- The container currently runs **yt-dlp 2026.12.12 from `/data/pylib`** (left updated on purpose);
+  Settings → Reset goes back to the image's 2026.12.06.
+- Thorium's real save dialog is still the one manual check left from Phases 3–4.
 
 ### Phase 4 — Container & local deployment (2026-12-13)
 
