@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
@@ -83,50 +84,90 @@ def test_serve_container_flags():
     assert (args.loop, args.http, args.no_access_log) == ("uvloop", "httptools", True)
 
 
-def test_serve_passes_the_flags_to_uvicorn(monkeypatch, tmp_path):
-    import uvicorn
+class FakeServer:
+    """Stands in for ``uvicorn.Server``; ``on_run`` decides what happens while it runs."""
 
-    monkeypatch.setenv("LDLP_DATA_DIR", str(tmp_path))
-    seen: dict = {}
-    monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: seen.update(kwargs, app=app))
-    monkeypatch.setattr(entry, "use_pylib", lambda path: False)
-    for name in ("LDLP_HOST", "LDLP_PORT", "LDLP_LOG_LEVEL"):
-        monkeypatch.delenv(name, raising=False)
+    instances: ClassVar[list] = []
+    on_run = staticmethod(lambda server: None)
 
-    assert entry.main(["serve", "--loop", "asyncio", "--http", "h11", "--no-access-log"]) == 0
-    assert seen["app"] == "ldlp.app:create_app"
-    assert seen["factory"] is True
-    assert seen["workers"] == 1
-    assert (seen["loop"], seen["http"], seen["access_log"]) == ("asyncio", "h11", False)
-    assert seen["timeout_graceful_shutdown"] == entry.SHUTDOWN_GRACE_S
-    assert seen["log_config"]["loggers"]["ldlp"]["level"] == "INFO"
+    def __init__(self, config):
+        self.config = config
+        self.started = False
+        self.should_exit = False
+        FakeServer.instances.append(self)
+
+    def run(self):
+        self.started = True
+        FakeServer.on_run(self)
 
 
-def test_serve_exits_with_3_after_an_update(monkeypatch, tmp_path):
+@pytest.fixture
+def fake_server(monkeypatch, tmp_path):
     import uvicorn
 
     from ldlp import restart
 
     monkeypatch.setenv("LDLP_DATA_DIR", str(tmp_path))
-    monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: restart.request(send_signal=False))
-    try:
-        assert entry.main(["serve"]) == restart.EXIT_RESTART == 3
-    finally:
-        restart.reset_for_tests()
+    for name in ("LDLP_HOST", "LDLP_PORT", "LDLP_LOG_LEVEL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(uvicorn, "Server", FakeServer)
+    monkeypatch.setattr(entry, "use_pylib", lambda path: False)
+    FakeServer.instances = []
+    FakeServer.on_run = staticmethod(lambda server: None)
+    yield FakeServer
+    restart.reset_for_tests()
 
 
-def test_main_applies_a_staged_update_first(monkeypatch, tmp_path):
+def test_serve_passes_the_flags_to_uvicorn(fake_server):
+    assert entry.main(["serve", "--loop", "asyncio", "--http", "h11", "--no-access-log"]) == 0
+    config = fake_server.instances[0].config
+    assert config.app == "ldlp.app:create_app"
+    assert config.factory is True
+    assert config.workers == 1
+    assert (config.loop, config.http, config.access_log) == ("asyncio", "h11", False)
+    assert config.timeout_graceful_shutdown == entry.SHUTDOWN_GRACE_S
+    assert config.log_config["loggers"]["ldlp"]["level"] == "INFO"
+    assert config.reload is False
+
+
+def test_serve_exits_with_3_after_an_update_without_a_signal(fake_server):
+    from ldlp import restart
+
+    def run(server):
+        restart.request()  # what the updater does; must not raise a signal
+        assert server.should_exit is True
+
+    fake_server.on_run = staticmethod(run)
+    assert entry.main(["serve"]) == restart.EXIT_RESTART == 3
+
+
+def test_serve_reports_a_failed_start(fake_server):
+    def run(server):
+        server.started = False
+
+    fake_server.on_run = staticmethod(run)
+    assert entry.main(["serve"]) == 1
+
+
+def test_serve_reload_uses_uvicorn_run(fake_server, monkeypatch):
     import uvicorn
 
+    seen: dict = {}
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: seen.update(kwargs, app=app))
+    assert entry.main(["serve", "--reload"]) == 0
+    assert seen["reload"] is True
+    assert seen["app"] == "ldlp.app:create_app"
+    assert fake_server.instances == []
+
+
+def test_main_applies_a_staged_update_first(fake_server, monkeypatch, tmp_path):
     from ldlp import pylib
 
     staged = pylib.next_dir(tmp_path) / "yt_dlp"
     staged.mkdir(parents=True)
     pylib.mark_complete(tmp_path)
-    monkeypatch.setenv("LDLP_DATA_DIR", str(tmp_path))
     added: list = []
     monkeypatch.setattr(entry, "use_pylib", added.append)
-    monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: None)
     entry.main(["serve"])
     assert (tmp_path / "pylib" / "yt_dlp").is_dir()
     assert added == [(tmp_path / "pylib").resolve()]

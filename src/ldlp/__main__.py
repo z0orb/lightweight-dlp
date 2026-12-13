@@ -89,22 +89,38 @@ def _serve(args: argparse.Namespace) -> int:
         "level": settings.log_level.upper(),
         "propagate": False,
     }
-    uvicorn.run(
-        "ldlp.app:create_app",
-        factory=True,
-        host=args.host or settings.host,
-        port=args.port or settings.port,
-        workers=1,  # job state lives in this process (ADR-0002)
-        loop=args.loop,
-        http=args.http,
-        access_log=not args.no_access_log,
-        log_level=settings.log_level,
-        log_config=log_config,
-        timeout_graceful_shutdown=SHUTDOWN_GRACE_S,  # open event streams would block it forever
-        reload=args.reload,
-        reload_dirs=[str(Path(__file__).parent)] if args.reload else None,
-        reload_includes=["*.py", "*.html", "*.css", "*.js", "*.svg"] if args.reload else None,
-    )
+    options = {
+        "factory": True,
+        "host": args.host or settings.host,
+        "port": args.port or settings.port,
+        "workers": 1,  # job state lives in this process (ADR-0002)
+        "loop": args.loop,
+        "http": args.http,
+        "access_log": not args.no_access_log,
+        "log_level": settings.log_level,
+        "log_config": log_config,
+        # open event streams would block the shutdown forever
+        "timeout_graceful_shutdown": SHUTDOWN_GRACE_S,
+    }
+    if args.reload:
+        uvicorn.run(
+            "ldlp.app:create_app",
+            **options,
+            reload=True,
+            reload_dirs=[str(Path(__file__).parent)],
+            reload_includes=["*.py", "*.html", "*.css", "*.js", "*.svg"],
+        )
+        return 0
+    server = uvicorn.Server(uvicorn.Config("ldlp.app:create_app", **options))
+    restart.set_handler(lambda: setattr(server, "should_exit", True))
+    try:
+        server.run()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        restart.set_handler(None)
+    if not server.started:
+        return 1
     # 3 after a yt-dlp update or reset: Docker's restart policy starts the new version (Phase 5).
     return restart.exit_code()
 

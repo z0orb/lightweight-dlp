@@ -94,9 +94,9 @@ def restarts(monkeypatch):
     requested: list[bool] = []
     original = restart.request
 
-    def fake(*, send_signal=True):
+    def fake(*, stop=True):
         requested.append(True)
-        original(send_signal=False)
+        original(stop=False)
 
     monkeypatch.setattr("ldlp.system.restart.request", fake)
     yield requested
