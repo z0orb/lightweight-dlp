@@ -60,6 +60,7 @@ class Settings:
     min_free_disk: int = 1024**3
     proxy: str | None = None
     pot_provider_url: str | None = None
+    auto_restart: bool = False
     ssrf_guard: bool = True
     secure_cookies: bool = True
     password_hash: str | None = field(default=None, repr=False)
@@ -88,6 +89,7 @@ class Settings:
             "min_free_disk": parse_size,
             "proxy": str,
             "pot_provider_url": str,
+            "auto_restart": parse_bool,
             "ssrf_guard": parse_bool,
             "secure_cookies": parse_bool,
             "password_hash": str,

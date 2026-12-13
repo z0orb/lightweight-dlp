@@ -32,6 +32,8 @@ MEDIA_TYPES = {
     ".html": "text/html; charset=utf-8",
 }
 IMMUTABLE = "public, max-age=31536000, immutable"
+# Modules imported only when needed (the Settings dialog), so not part of the first load.
+LAZY = frozenset({"js/settings.js"})
 _REFERENCE = re.compile(r'(?P<attr>(?:href|src)=")/static/(?P<path>[\w./-]+)"')
 
 
@@ -57,8 +59,8 @@ class Pages:
         return f"/assets/{self.version}/"
 
     def first_load(self) -> dict[str, Asset]:
-        """Everything a first visit downloads: the page plus every asset."""
-        return {INDEX: self.index, **self.assets}
+        """Everything a first visit downloads: the page plus every asset except lazy modules."""
+        return {INDEX: self.index, **{k: v for k, v in self.assets.items() if k not in LAZY}}
 
 
 def build(static_dir: Path = STATIC_DIR) -> Pages:

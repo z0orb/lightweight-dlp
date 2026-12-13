@@ -73,6 +73,32 @@ ERRORS: dict[str, tuple[int, str, str]] = {
     "not_found": (404, "This download doesn't exist.", "Start the download again."),
     "not_ready": (409, "The file isn't ready yet.", "Wait until the download has finished."),
     "expired": (410, "The file is no longer available.", "Start the download again."),
+    "restarting": (
+        503,
+        "The server is restarting to finish a yt-dlp update.",
+        "Try again in a few seconds.",
+    ),
+    "update_running": (409, "A yt-dlp update is already running.", "Wait until it has finished."),
+    "update_failed": (
+        502,
+        "The yt-dlp update failed.",
+        "The current version stays in use. Check the log and try again later.",
+    ),
+    "invalid_cookies": (
+        422,
+        "That isn't a usable cookies.txt file.",
+        "Export the cookies in Netscape format (cookies.txt) and try again.",
+    ),
+    "invalid_proxy": (
+        422,
+        "That isn't a valid proxy address.",
+        "Use http://, https:// or socks5:// followed by host:port.",
+    ),
+    "setting_locked": (
+        409,
+        "This setting is fixed by the server's environment.",
+        "Change or remove the LDLP_* variable and restart the server.",
+    ),
     "cancelled": (499, "Download cancelled.", ""),  # only sent as an SSE event, never as HTTP
     "internal": (500, "Something went wrong on the server.", "Open Details and copy the log."),
 }

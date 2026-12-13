@@ -32,13 +32,13 @@ export async function readError(res) {
   );
 }
 
-async function call(method, path, body, signal) {
+async function call(method, path, body, signal, raw) {
   let res;
   try {
     res = await fetch(path, {
       method,
       headers: body ? { 'Content-Type': 'application/json' } : undefined,
-      body: body ? JSON.stringify(body) : undefined,
+      body: raw ?? (body ? JSON.stringify(body) : undefined),
       cache: 'no-store',
       signal,
     });
@@ -55,6 +55,17 @@ export const createJob = (body) => call('POST', '/api/jobs', body);
 export const getJob = (id) => call('GET', `/api/jobs/${id}`);
 /** Cancel or discard a job; errors don't matter (the job may be gone already). */
 export const deleteJob = (id) => call('DELETE', `/api/jobs/${id}`).catch(() => null);
+
+// --- system (Settings dialog, Phase 5) -----------------------------------------------------------
+
+export const system = () => call('GET', '/api/system');
+export const putSettings = (patch) => call('PUT', '/api/system/settings', patch);
+export const putCookies = (file) => call('PUT', '/api/system/cookies', null, undefined, file);
+export const deleteCookies = () => call('DELETE', '/api/system/cookies');
+export const startUpdate = (channel) => call('POST', '/api/system/ytdlp/update', { channel });
+export const resetYtdlp = () => call('POST', '/api/system/ytdlp/reset', {});
+export const updateLog = (after) => call('GET', `/api/system/ytdlp/update?after=${after}`);
+export const proxyTest = (proxy) => call('POST', '/api/system/proxy-test', { proxy });
 
 const EVENTS = ['state', 'stage', 'progress', 'log', 'ready', 'delivered', 'error', 'cancelled'];
 const END_STATES = ['delivered', 'error', 'cancelled', 'expired'];

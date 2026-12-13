@@ -359,6 +359,31 @@ function fail(err, retry) {
   el.retry.focus();
 }
 
+// --- settings (Phase 5): the dialog's module loads on first use -------------------------------------
+
+let settings = null;
+
+async function openSettings(section) {
+  try {
+    settings ??= await import('./settings.js');
+  } catch (err) {
+    ui.log(`Couldn't open the settings: ${err.message}`, 'error');
+    return;
+  }
+  settings.open(section, (info) => ui.updateDot(info.ytdlp.available));
+}
+
+/** Show a dot on Settings when a newer yt-dlp is out (the server asks PyPI at most daily). */
+async function checkForUpdates(retries = 3) {
+  try {
+    const info = await api.system();
+    ui.updateDot(info.ytdlp.available);
+    if (info.ytdlp.checking && retries > 0) setTimeout(() => checkForUpdates(retries - 1), 5000);
+  } catch {
+    // not important enough to show
+  }
+}
+
 // --- input --------------------------------------------------------------------------------------
 
 function reset() {
@@ -385,7 +410,7 @@ function boot() {
   });
   el.url.addEventListener('paste', () => setTimeout(() => startProbe(el.url.value), 0));
   document.addEventListener('paste', (e) => {
-    if (e.target === el.url || isEditable(e.target) || isBusy()) return;
+    if (e.target === el.url || isEditable(e.target) || isBusy() || document.querySelector('dialog[open]')) return;
     const text = e.clipboardData?.getData('text') ?? '';
     if (!text.trim()) return;
     e.preventDefault();
@@ -422,8 +447,10 @@ function boot() {
   el.retry.addEventListener('click', () => retryAction?.());
   el.copyLog.addEventListener('click', () => ui.copyLog(el.copyLog));
   el.errCopy.addEventListener('click', () => ui.copyLog(el.errCopy));
+  el.settingsOpen.addEventListener('click', () => openSettings());
+  el.errSettings.addEventListener('click', () => openSettings(el.errSettings.dataset.section));
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && ['working', 'transferring'].includes(state()) && confirm('Cancel this download?')) cancelJob();
+    if (e.key === 'Escape' && !document.querySelector('dialog[open]') && ['working', 'transferring'].includes(state()) && confirm('Cancel this download?')) cancelJob();
   });
   const bookmarklet = `javascript:location.href='${location.origin}/?url='+encodeURIComponent(location.href)`;
   el.bookmarklet.href = bookmarklet;
@@ -436,6 +463,7 @@ function boot() {
     startProbe(fromUrl);
   }
   ui.show(state());
+  setTimeout(checkForUpdates, 2000);
 }
 
 boot();

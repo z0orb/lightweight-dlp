@@ -88,6 +88,21 @@ class ProbeService:
     def close(self) -> None:
         self._pool.shutdown(wait=False, cancel_futures=True)
 
+    @property
+    def settings(self) -> Settings:
+        return self._settings
+
+    def apply_settings(self, settings: Settings) -> None:
+        """Use new settings (proxy, cookies) for the next extractions, and forget cached info:
+        YouTube's stream links are bound to the IP that asked for them, and info extracted
+        without cookies may lack formats that need them."""
+        self._settings = settings
+        self.clear()
+
+    def clear(self) -> None:
+        self._cache.clear()
+        self._by_id.clear()
+
     # --- cache and in-flight dedupe ------------------------------------------------------------
 
     async def _entry(self, key: str) -> ProbeEntry:

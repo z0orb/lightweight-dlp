@@ -10,6 +10,8 @@ from ldlp.config import Settings
 log = logging.getLogger("ldlp.ytdlp")
 
 SOCKET_TIMEOUT_S = 20
+# The bgutil PO-token provider's HTTP plugin reads its server address from these extractor args.
+POT_EXTRACTOR = "youtubepot-bgutilhttp"
 _MAX_WARNINGS = 5
 _MAX_WARNING_LEN = 300
 _PREFIX = re.compile(r"^(?:WARNING|ERROR):\s*")
@@ -86,6 +88,8 @@ def base_params(
     }
     if settings.proxy:
         params["proxy"] = settings.proxy
+    if settings.pot_provider_url:
+        params["extractor_args"] = {POT_EXTRACTOR: {"base_url": [settings.pot_provider_url]}}
     cookies = cookie_file(settings)
     if cookies.is_file():
         params["cookiefile"] = str(cookies)

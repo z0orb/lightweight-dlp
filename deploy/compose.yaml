@@ -4,6 +4,11 @@
 #   docker compose -f deploy/compose.yaml down              # stop (keeps the volume)
 #
 # The tool is at http://127.0.0.1:8000. Server mode (Phase 9) layers compose.server.yaml on top.
+#
+# Optional PO-token provider (Phase 5, off by default; ~100 MB more memory, mainly for a server
+# whose address YouTube blocks): put these two lines into deploy/.env, then run `up -d` again:
+#   COMPOSE_PROFILES=pot
+#   LDLP_POT_PROVIDER_URL=http://pot-provider:4416
 name: lightweight-dlp
 
 services:
@@ -21,6 +26,10 @@ services:
       LDLP_AUTH: "off"
       # Plain http://127.0.0.1 has no HTTPS, so session cookies can't be Secure (Phase 8).
       LDLP_SECURE_COOKIES: "false"
+      # After an in-app yt-dlp update the app exits (code 3) and `restart` below starts it again.
+      LDLP_AUTO_RESTART: "true"
+      # Empty unless deploy/.env sets it (see the top of this file).
+      LDLP_POT_PROVIDER_URL: ${LDLP_POT_PROVIDER_URL:-}
     volumes:
       - ldlp-data:/data
     # Same limits as the target VPS (NFR-P6), so the performance budgets mean something here.
@@ -35,6 +44,19 @@ services:
     restart: unless-stopped
     stop_grace_period: 10s
     init: true
+
+  # bgutil PO-token provider (https://github.com/Brainicism/bgutil-ytdlp-pot-provider): an HTTP
+  # server that makes YouTube's proof-of-origin tokens. Reachable only from the app's network.
+  pot-provider:
+    image: brainicism/bgutil-ytdlp-pot-provider:2.0.2@sha256:d7d34108b76e52c7d3b575fe9e797e4bf41c1b2a08f80c5292eff6f851ce8472
+    profiles: [pot]
+    init: true
+    mem_limit: 256m
+    cpus: 0.5
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
 
 volumes:
   ldlp-data:

@@ -34,7 +34,12 @@ your network can reach it; there is no login in this mode.
   *Containers* page, or `docker compose -f deploy/compose.yaml up -d` / `down`.
 - **Always on:** turn on *Start Docker Desktop when you sign in* (Settings → General). The container
   restarts by itself unless you stopped it.
-- **Update:** `git pull`, then the same `up -d --build`.
+- **Update the app:** `git pull`, then the same `up -d --build`.
+- **Update yt-dlp:** ⚙ Settings → *yt-dlp updates* → **Update yt-dlp** (stable or nightly). No
+  rebuild; the container restarts itself once no download is running. *Reset to bundled version*
+  goes back.
+- **Cookies and proxy:** also in ⚙ Settings: upload a `cookies.txt` (from a throwaway account) for
+  age-restricted videos and bot checks, or set an `http://` / `socks5://` proxy and test it.
 - Files go wherever your browser saves them. The container keeps only its cache and settings in
   the `ldlp-data` volume.
 

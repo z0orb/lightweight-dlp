@@ -181,11 +181,83 @@ deleted after delivery).
 - These three end in state `cancelled` (+ `cancelled` event). A job already in an end state keeps
   it. The job folder is deleted in every case. `204`; `404 not_found` for an unknown job.
 
+### System (Phase 5) — the Settings dialog
+
+`web/system.py`, backed by `system.py`. Settings changed here live in `<data>/settings.json`
+(ADR-0005); `LDLP_*` variables win over them.
+
+#### `GET /api/system`
+```json
+{
+  "boot_id": "Xk3…",
+  "versions": { "app": "0.0.1", "ytdlp": "2026.12.12", "ytdlp_channel": "stable",
+                "ytdlp_source": "updated", "ffmpeg": "N-129398-…", "deno": "2.9.9",
+                "python": "3.14.11", "pot_plugin": null },
+  "ytdlp": { "channel": "stable", "latest": { "stable": "2026.12.12", "nightly": "2026.12.12.235104.dev0" },
+             "available": false, "checked_at": 1765540000.1, "checking": false,
+             "check_error": null, "pending": null },
+  "updater": { "state": "idle", "action": null, "channel": null, "version": null, "error": null,
+               "lines": [], "next": 0 },
+  "auto_restart": true,
+  "cookies": { "present": true, "count": 24, "youtube": true, "uploaded_at": 1765540000.1 },
+  "settings": { "proxy": "socks5://user:•••@host:1080", "proxy_source": "settings", "channel": "stable" },
+  "pot": { "url": null, "plugin": null },
+  "disk_free": 190603235328
+}
+```
+- `boot_id` changes with every server start: the page uses it to see that a restart after an
+  update has happened.
+- `versions.ytdlp_source`: `bundled` (the image's) or `updated` (loaded from `<data>/pylib`).
+  `ytdlp_channel` comes from yt-dlp's own `CHANNEL` (a nightly reports its version without
+  PyPI's `.dev0`; versions are compared numerically).
+- **Update check:** a request starts a check of PyPI's JSON API (`/pypi/yt-dlp/json`) when the last
+  one is older than 24 h (1 h after a failed one), and answers at once with `checking: true`; the
+  result is stored in `settings.json`. Nothing checks while no page asks. `available` compares
+  `latest[channel]` with the running version; switching channel counts as an update.
+- `ytdlp.pending`: `update` or `reset` while a change waits for the next start.
+- `cookies` never contains the file or any cookie value. `settings.proxy` has its password masked.
+
+#### `GET /api/system/settings`, `PUT /api/system/settings`
+Body (all keys optional): `{ "proxy": "socks5://host:1080" | null, "channel": "stable" | "nightly" }`.
+Answers with the `settings` object above. `proxy`: `http`, `https`, `socks5`, `socks5h`, `socks4`,
+`socks4a`, as `scheme://[user[:password]@]host[:port]`; `null` or `""` removes it. Sending the
+masked address back unchanged keeps the stored one. A new proxy (or cookies file) empties the probe
+cache: YouTube's stream links are bound to the requesting IP. Errors: `400 bad_request` (unknown
+key or channel), `422 invalid_proxy` (the hint says what is wrong), `409 setting_locked` when
+`LDLP_PROXY` is set.
+
+#### `PUT /api/system/cookies`, `DELETE /api/system/cookies`
+`PUT` takes the cookies.txt file itself as the request body (any content type, ≤ 1 MB) and answers
+with the `cookies` object. The upload is checked line by line (Netscape format: 7 tab-separated
+fields; `#HttpOnly_` lines count, a missing header line is added), then loaded with yt-dlp's cookie
+jar, and only then replaces the file. `422 invalid_cookies` with the reason in `hint` (a JSON
+export, a line that isn't a cookie, no cookies, over 1 MB, not text). `DELETE` → `204`.
+
+#### `POST /api/system/ytdlp/update`, `POST /api/system/ytdlp/reset`, `GET /api/system/ytdlp/update`
+- `POST …/update` with `{ "channel": "stable" | "nightly" }` (default: the saved channel, which it
+  also saves) → `202` with the updater object. It runs
+  `pip install --upgrade --target <data>/pylib.next --only-binary :all: [--pre] "yt-dlp[default]"`,
+  imports the result in a fresh interpreter to read its version, and marks it complete; the next
+  start switches to it (`ldlp.pylib`). Installing the version already running changes nothing
+  (`state: unchanged`).
+- `POST …/reset` with `{}` → `202`: the next start deletes `<data>/pylib` and uses the image's yt-dlp.
+- With `LDLP_AUTO_RESTART=true` (the compose file) the server then refuses new jobs
+  (`503 restarting`), waits until no job is running or waiting, and exits with code 3; Docker's
+  restart policy starts it again. Without it, the log says to restart the server by hand.
+- `GET …/update?after=N` → the updater object with the log lines after line `N`; `next` is the
+  value for the following poll. `state`: `idle`, `running`, `installed`, `restarting`, `failed`,
+  `unchanged`; `action`: `update` or `reset`; `version`: what was installed; `error`: an error body.
+- `409 update_running` while a run is in progress or waiting for its restart.
+
+#### `POST /api/system/proxy-test`
+`{ "proxy": "…" }` (omitted or the masked address: the saved proxy) → `200 { "ok": true, "ms": 229 }`
+or `200 { "ok": false, "message": "…" }`. It fetches `https://www.youtube.com/generate_204` through
+the proxy with yt-dlp's own request handlers (15 s timeout). `422 invalid_proxy` without an address.
+
 ### Later phases
 | Endpoint | Phase |
 |---|---|
 | `GET /login`, `POST /login`, `POST /logout` | P8 |
-| `GET /api/system` (versions, update availability, disk free), `GET/PUT /api/system/settings`, `PUT/DELETE /api/system/cookies`, `POST /api/system/ytdlp/update`, `POST /api/system/ytdlp/reset`, `POST /api/system/proxy-test` | P5 |
 | `GET /api/options/catalog` (ETag = yt-dlp version), `POST /api/options/validate` | P6 |
 | `GET /api/jobs/{id}/items/{n}/file`, `GET /api/jobs/{id}/zip` | P7 |
 
@@ -215,5 +287,11 @@ deleted after delivery).
 | `not_found` | 404 | This download doesn't exist. | Start the download again. |
 | `not_ready` | 409 | The file isn't ready yet. | Wait until the download has finished. |
 | `expired` | 410 | The file is no longer available. | Start the download again. |
+| `restarting` | 503 | The server is restarting to finish a yt-dlp update. | Try again in a few seconds. |
+| `update_running` | 409 | A yt-dlp update is already running. | Wait until it has finished. |
+| `update_failed` | 502 | The yt-dlp update failed. | The current version stays in use. Check the log and try again later. |
+| `invalid_cookies` | 422 | That isn't a usable cookies.txt file. | (the reason, e.g. "This looks like a JSON export. …") |
+| `invalid_proxy` | 422 | That isn't a valid proxy address. | (the reason, e.g. "Start the proxy with http://, https:// or socks5:// …") |
+| `setting_locked` | 409 | This setting is fixed by the server's environment. | Change or remove the LDLP_* variable and restart the server. |
 | `cancelled` | — | Download cancelled. | — |
 | `internal` | 500 | Something went wrong on the server. | Open Details and copy the log. |
