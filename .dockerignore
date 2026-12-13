@@ -1,0 +1,9 @@
+# The image needs only the project metadata, the lock file and src/: everything else stays out.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!LICENSE
+!src/
+src/**/__pycache__/
+src/**/*.py[cod]

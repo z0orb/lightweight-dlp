@@ -29,3 +29,8 @@ process tends to keep memory it allocated for large info dicts.
 - Native Windows development uses `spawn` (slower worker start; cancel kills the tree with `taskkill /T`) —
   acceptable for dev only; daily use runs in the Linux container (ADR-0010).
 - If idle memory exceeds NFR-P1 when measured in Phase 4, probes can also move into workers.
+- Note (Phase 4, `docs/perf.md`): idle after one probe is ~69 MB, within NFR-P1, so probes stay
+  in-process. The forkserver (with yt-dlp preloaded, ~35 MB) and multiprocessing's resource
+  tracker (~12 MB) start with the first job and stay, so a used instance idles at ~125 MB. That
+  buys a worker start of ~0.1 s instead of 1.3–2.3 s of yt-dlp import under one CPU, and is
+  accepted. Stopping the forkserver after some idle minutes is the fallback if memory gets tight.

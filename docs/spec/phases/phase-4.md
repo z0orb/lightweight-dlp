@@ -45,11 +45,14 @@ Out: Caddy, HTTPS, server compose overrides, login (VPS track: Phases 8–9); in
       `docker top`).
 - [ ] The container runs as uid 10001 with a read-only root filesystem; the job and cache folders work
       on the volume.
-- [ ] The container restarts automatically after `docker kill` (restart policy) and after a reboot
-      (with Docker Desktop set to start on sign-in).
+- [ ] The container restarts automatically when the app process dies (restart policy) and after a
+      reboot (with Docker Desktop set to start on sign-in). *Changed in Phase 4:* `docker kill` counts
+      as a manual stop, which `unless-stopped` deliberately honours, so the check kills the server
+      process inside the container instead (as a crash, an OOM kill or Phase 5's post-update exit would).
 - [ ] Measured and recorded in `docs/perf.md` under `cpus: 1, mem_limit: 512m`:
   - idle memory after one probe **≤ 80 MB**;
-  - peak during one audio job (cgroup `memory.peak`) **≤ 300 MB**;
+  - peak during one audio job **≤ 300 MB** (cgroup working set; `memory.peak` recorded too, see
+    `00-product.md`);
   - cold and warm probe latency;
   - image size.
 

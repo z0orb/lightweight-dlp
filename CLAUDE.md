@@ -30,6 +30,12 @@ Spec-Driven Development: **the specs in `docs/spec/` are the source of truth.**
    of this PC. Push only `main` and tags; unfinished work stays on a branch that is pushed too
    (`git push -u origin <branch>`) so nothing exists only on this machine. Commits use the GitHub
    noreply address (`git config user.email`), never a personal e-mail.
+7. **Clean up after earlier sessions without asking.** Processes left running by a past session of
+   this project (a dev server such as `python -m ldlp serve`, its workers, `ffmpeg`/Deno children,
+   stray test servers) may be stopped at once whenever they get in the way, e.g. holding port 8000.
+   Say in one line what was stopped. The owner often isn't watching the app, so don't wait for an
+   answer. This covers only this project's own processes, never anything else on the PC, and never
+   the `ldlp-data` volume or other data.
 
 ## Session protocol (one phase = one session)
 
