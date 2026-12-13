@@ -69,8 +69,8 @@ complexity into collapsed advanced sections.
 
 | ID | Budget | Verified in |
 |---|---|---|
-| NFR-P1 | App container memory while idle (after one probe) **≤ 80 MB** | P4, P7, P9 |
-| NFR-P2 | Peak memory for one audio job (server + worker + ffmpeg + deno) **≤ 300 MB**, measured via cgroup `memory.peak` | P4, P7, P9 |
+| NFR-P1 | App container memory while idle (after one probe) **≤ 80 MB**, as the cgroup's working set (`anon + kernel + shmem`) | P4, P7, P9 |
+| NFR-P2 | Peak memory for one audio job (server + worker + ffmpeg + deno) **≤ 300 MB**, as the peak of the cgroup's working set sampled during the job | P4, P7, P9 |
 | NFR-P3 | First page load **≤ 30 KB compressed** (HTML+CSS+JS+icons); 0 web fonts; 0 third-party scripts; option catalog loaded only when opened | P3, P6, P7 |
 | NFR-P4 | Endpoints that don't call yt-dlp: p95 < 20 ms on 1 vCPU. Cached probe of the same link < 50 ms | P1, P4 |
 | NFR-P5 | No second extraction for a download within the probe cache lifetime (15 min) | P2 |
@@ -85,6 +85,11 @@ complexity into collapsed advanced sections.
 The memory budgets (NFR-P1, NFR-P2) and the VPS profile (NFR-P6) are first measured in Phase 4, in the
 local container under the same `cpus: 1, mem_limit: 512m` limits the VPS will use. They are re-checked
 in Phase 7 and on the real VPS in Phase 9.
+
+Memory means the cgroup's *working set* (`anon + kernel + shmem` from `memory.stat`): what the
+processes hold and can't give back without swapping. `docker stats` and `memory.peak` also count page
+cache (the ffmpeg, ffprobe and Deno binaries alone are ~460 MB), which the kernel drops under pressure,
+so they overstate it; `docs/perf.md` records both views (changed in Phase 4).
 
 ## Out of scope
 

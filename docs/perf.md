@@ -83,6 +83,19 @@ idle minutes, or drop the preload (both trade back the start time).
 | Job request → worker running | 0.15 s | 0.09 s | 0.08 s | — |
 | Job request → ready | 12.5 s | 8.5 s | 3.9 s | — |
 
+Endpoints that don't call yt-dlp (NFR-P4: p95 < 20 ms on 1 vCPU), 300 sequential requests each
+over one keep-alive connection:
+
+| Endpoint | p50 / p95 from the host | p50 / p95 inside the container |
+|---|---|---|
+| `GET /healthz` | 2.2 / 3.6 ms | 0.8 / 1.5 ms |
+| `GET /` (index) | 2.1 / 3.5 ms | 0.9 / 1.5 ms |
+| `GET /assets/<version>/js/main.js` (gzip) | 2.7 / 4.4 ms | 0.9 / 2.1 ms |
+| `GET /api/jobs/<unknown>` (404) | 2.3 / 3.3 ms | 0.8 / 1.6 ms |
+| `POST /api/probe` with an invalid link (400) | 2.4 / 4.0 ms | 0.9 / 1.8 ms |
+
+All pass ✅. From the host, ~1.4 ms of each request is Docker Desktop's port forwarding.
+
 Native Windows (Phase 1) measured cold probes at 4.06–4.93 s; the container under 1 CPU is in the
 same range. Most of a cold probe is still Deno solving YouTube's player JavaScript, plus network.
 Job times are mostly network (run 1 had a slow download); run 3 needed no conversion.

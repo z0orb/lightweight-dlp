@@ -94,4 +94,10 @@ Denied options are shown disabled in the catalog with the reason.
 ### Container (Phase 4, both Docker modes)
 - Runs as a non-root user (uid 10001), read-only root filesystem, `tmpfs` for `/tmp`,
   `cap_drop: [ALL]`, `security_opt: [no-new-privileges:true]`, memory and CPU limits.
+- The only writable places are the data volume (`/data`, also `HOME` and `DENO_DIR`) and `/tmp`.
+  `PYTHONSAFEPATH=1` and `WORKDIR /app` keep the working directory off `sys.path`, so a file in the
+  volume can't shadow a module; `<data>/pylib` is the one volume folder put on `sys.path`, on
+  purpose (ADR-0010).
+- ffmpeg comes from a pinned yt-dlp FFmpeg-Builds release, checked against its SHA-256 at build time;
+  Deno, uv and Python come from version-pinned images.
 - Only Caddy is published to the internet; the app listens on the internal Docker network.
