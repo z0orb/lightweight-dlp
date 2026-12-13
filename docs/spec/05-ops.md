@@ -1,7 +1,7 @@
 # 05 — Operations
 
-Status: **Draft**. Local Docker mode is complete (Phase 4); yt-dlp maintenance in Phase 5, and the
-server runbook in Phase 9 (VPS track).
+Status: **Draft**. Local Docker mode is complete (Phase 4), yt-dlp maintenance too (Phase 5); the
+server runbook follows in Phase 9 (VPS track).
 
 ## Development (native Windows)
 
@@ -42,13 +42,49 @@ the image `lightweight-dlp:local`. Docker Desktop's *Containers* page has Start/
   Downloads themselves go wherever the browser saves them; the container never writes into the
   owner's folders.
 - **Updating the app:** `git pull`, then the same `docker compose … up -d --build`.
-- **Updating yt-dlp:** Settings → Update yt-dlp (Phase 5); no rebuild needed.
+- **Updating yt-dlp:** ⚙ Settings → yt-dlp updates → pick Stable or Nightly → **Update yt-dlp**;
+  no rebuild needed. See *yt-dlp maintenance* below.
 - **Updating ffmpeg/Deno:** bump the pinned versions in the Dockerfile and rebuild.
 - **Stopping:** `docker compose -f deploy/compose.yaml down` (keeps the volume), or the Stop button.
   `docker stop` finishes within a few seconds even with a download page open (graceful shutdown is
   bounded at 3 s).
 - **Starting over:** `docker compose -f deploy/compose.yaml down -v` also deletes the volume (cache,
   settings, cookies, `pylib`).
+
+## yt-dlp maintenance (Phase 5)
+
+YouTube changes often; yt-dlp follows within days (stable) or hours (nightly).
+
+- **Update:** Settings → yt-dlp updates. The page shows "Update available" (and a dot on
+  ⚙ Settings) when PyPI has a newer version for the chosen channel; the server asks PyPI at most
+  once a day, and only while the page is open. **Update yt-dlp** installs into
+  `/data/pylib.next` (live pip log; ~30 s in the container), then the app waits until no download
+  is running, exits with code 3, and `restart: unless-stopped` starts it again, now switching to the
+  new version. The dialog reconnects by itself and shows the version in use.
+- **Back to the image's version:** **Reset to bundled version** (shown while an update is in use);
+  the next start deletes `/data/pylib`. Rebuilding the image doesn't remove an update: the volume
+  keeps it until Reset (or `down -v`).
+- Everything the updater installs lives in the volume; the image never changes.
+- Native Windows dev (`LDLP_AUTO_RESTART` unset): the update is installed, then the server has to
+  be restarted by hand.
+- **Cookies:** Settings → Cookies → Upload cookies.txt (Netscape format; use a throwaway Google
+  account). Needed for age-restricted videos and sometimes bot checks. Delete it there too.
+- **Proxy:** Settings → Proxy, `http://`, `https://` or `socks5://` (`socks5h://` resolves names
+  through the proxy), then **Test**. `LDLP_PROXY` in the environment overrides it and locks the field.
+
+### PO-token provider (optional, compose profile `pot`, ADR-0011)
+
+Mainly for a server whose address YouTube blocks; at home it's rarely needed and costs ~85 MB.
+Create `deploy/.env` (git-ignored; `deploy/.env.example` has the lines) with:
+
+```
+COMPOSE_PROFILES=pot
+LDLP_POT_PROVIDER_URL=http://pot-provider:4416
+```
+
+then `docker compose -f deploy/compose.yaml up -d`. Settings → PO-token provider then shows the
+address and the plugin version. To turn it off: remove the two lines,
+`docker compose -f deploy/compose.yaml --profile pot rm -sf pot-provider`, and `up -d` again.
 
 ## Server mode — deployment topology (Phase 9, VPS track)
 
@@ -82,7 +118,9 @@ exists.
 | `runtime` | `python:3.14.11-slim-trixie`, Deno from `denoland/deno:bin-2.9.9`, the two ffmpeg binaries, the venv |
 
 Environment: `LDLP_DATA_DIR=/data`, `LDLP_HOST=0.0.0.0`, `HOME=/data`, `DENO_DIR=/data/cache/deno`,
-`PYTHONSAFEPATH=1`, `PYTHONDONTWRITEBYTECODE=1`. **Updating Deno, ffmpeg or Python:** change the pinned
+`PYTHONSAFEPATH=1`, `PYTHONDONTWRITEBYTECODE=1`. The compose file adds `LDLP_AUTO_RESTART=true` and
+`LDLP_POT_PROVIDER_URL` (empty unless `deploy/.env` sets it). A `plugins` stage unpacks the
+PO-token plugin wheel (SHA-256 pinned) to `/app/yt-dlp-plugins` (ADR-0011). **Updating Deno, ffmpeg or Python:** change the pinned
 tag (and for ffmpeg the release, build name and checksum from the release's `checksums.sha256`), then
 rebuild.
 
@@ -96,9 +134,11 @@ rebuild.
 ## Server command (in the image)
 
 `python -m ldlp serve --loop uvloop --http httptools --no-access-log`. The image runs the app's own
-entry point rather than bare `uvicorn`: it puts `<data>/pylib` first on `sys.path` before yt-dlp is
-imported, configures the `ldlp.*` loggers and bounds the graceful shutdown; it always runs one
-uvicorn worker. Server mode adds proxy-header handling for the edge network (Phase 9).
+entry point rather than bare `uvicorn`: it switches to a staged yt-dlp update, puts `<data>/pylib`
+first on `sys.path` before yt-dlp is imported, configures the `ldlp.*` loggers and bounds the
+graceful shutdown; it always runs one uvicorn worker. After an in-app update it stops uvicorn
+through `should_exit` (not a signal: uvicorn re-raises a caught SIGTERM, which would end the
+process with 143) and exits with code 3. Server mode adds proxy-header handling for the edge network (Phase 9).
 
 ## Server runbook (to be completed in Phase 9)
 

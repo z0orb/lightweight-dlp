@@ -1,7 +1,7 @@
 # 04 — Security
 
 Status: **Accepted** (2026-12-12). Controls are built in Phase 8, except the option guard (Phase 6)
-and cookies storage (Phase 5).
+and cookies storage and the updater (Phase 5).
 
 ## Threat model
 
@@ -86,10 +86,28 @@ Denied options are shown disabled in the catalog with the reason.
 ### Files and storage
 - Job IDs are 128-bit random (`secrets.token_urlsafe(16)`); the file endpoint only serves the path
   the job recorded, never a user-supplied path.
-- Cookies file stored at `/data/secrets/cookies.txt` with mode `0600`, never returned to the browser
-  (Phase 5).
+- Cookies file stored at `/data/secrets/cookies.txt` with mode `0600` in a `0700` folder, never
+  returned to the browser; the API shows only a count, whether it has YouTube cookies and when it
+  was uploaded (Phase 5). An upload is checked and loaded with yt-dlp's cookie jar as
+  `cookies.txt.new` before it replaces the file, so a bad upload never removes a working file.
+  yt-dlp writes refreshed cookies back into the file after each run; the mode stays `0600`.
+- `settings.json` is written `0600` too: a proxy address may carry a password. The API returns the
+  proxy with its password masked.
+- Upload and settings changes are `PUT`/`DELETE`/`POST` requests, so the Origin check applies.
 - Limits: JSON bodies ≤ 64 KB, cookies upload ≤ 1 MB, `max_filesize` from config, free-disk check
   before each job.
+
+### yt-dlp updater (Phase 5)
+- Runs `pip install --upgrade --target <data>/pylib.next --only-binary :all: --no-cache-dir
+  --no-input "yt-dlp[default]"` with the image's own Python. Packages come from PyPI over TLS
+  (pip's certificate checks); `--only-binary` means no package build scripts run. `PIP_*` and
+  `PYTHON*` variables and pip's config files are ignored.
+- The result is imported in a fresh isolated interpreter (`python -I`) before it is marked
+  complete; a broken install is deleted and the current version stays.
+- `<data>/pylib` is the one volume folder on `sys.path` (see Container). Only the updater writes it,
+  and only at startup (`pylib.next` is swapped in before yt-dlp is imported).
+- The PO-token plugin (ADR-0011) sits in the read-only image, its wheel checked against a pinned
+  SHA-256; it's on `sys.path` only when `LDLP_POT_PROVIDER_URL` is set.
 
 ### Container (Phase 4, both Docker modes)
 - Runs as a non-root user (uid 10001), read-only root filesystem, `tmpfs` for `/tmp`,

@@ -38,6 +38,21 @@ In:
 
 Out: advanced options (P6).
 
+## As built (2026-12-13, see `docs/progress.md` → Phase 5)
+
+- The update installs into `/data/pylib.next`; the next start swaps it into `/data/pylib` before
+  yt-dlp is imported (the running process never changes the folder it imports from). **Reset**
+  likewise leaves a marker and the next start deletes `/data/pylib`.
+- The app exits with code 3 through uvicorn's `should_exit` (a signal would end it with 143), only
+  with `LDLP_AUTO_RESTART=true` (set in the compose file); otherwise it asks for a manual restart.
+  While it waits for running jobs, new jobs get `503 restarting`.
+- New endpoint `GET /api/system/ytdlp/update?after=N` for the live log (polled, not SSE). The
+  channel is saved in `settings.json`; the update check is stored there too.
+- Cookies are uploaded as the raw request body (`PUT`), not JSON. Proxies may also be `socks5h`,
+  `socks4(a)`. A new proxy or cookies file empties the probe cache.
+- The PO-token plugin lives in `/app/yt-dlp-plugins`, on `sys.path` only with
+  `LDLP_POT_PROVIDER_URL` (ADR-0011); the profile is switched on through `deploy/.env`.
+
 ## Acceptance criteria
 
 - [ ] Versions are shown; updating to nightly and back to stable works in the local container without

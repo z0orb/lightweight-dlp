@@ -80,16 +80,31 @@ queued ──▶ preparing ──▶ downloading ──▶ processing ──▶ 
 /data/
   jobs/<job_id>/        info.json, output file(s); deleted after delivery
   cache/                yt-dlp cachedir (player JS solutions), options catalog per yt-dlp version
-  secrets/cookies.txt   managed cookies file (0600), Phase 5
+  secrets/cookies.txt   managed cookies file (0600, folder 0700), Phase 5
   pylib/                yt-dlp installed by the in-app updater; put first on sys.path at startup (Phase 5)
-  settings.json         user settings (proxy, update channel, ...), Phase 5
+  pylib.next/           an update being installed, or installed and waiting for the next start
+                        (complete once it holds .complete); pylib.reset: marker for "reset" (Phase 5)
+  cache/pip-tmp/        pip's temporary files during an update (/tmp is a small tmpfs), Phase 5
+  settings.json         settings from the Settings dialog (proxy, update channel), the last update
+                        check and the cookies file's summary (0600), Phase 5
 ```
+
+The running server never changes `pylib`: yt-dlp loads its extractors lazily, so files swapped
+under a running process could mix two versions. An update or reset is staged, and `python -m ldlp`
+carries it out at the next start, before yt-dlp is imported (`pylib.py`).
 
 ## Package layout (`src/ldlp/`)
 
 ```
-__main__.py        CLI: serve | hash-password | dump-options
+__main__.py        CLI: serve | hash-password | dump-options; applies a staged yt-dlp update,
+                   puts <data>/pylib first on sys.path (and the PO-token plugin folder when
+                   configured, ADR-0011) before anything imports yt-dlp
 config.py          frozen Settings dataclass from LDLP_* environment variables
+usersettings.py    settings.json: load/save, environment variables win (Phase 5)
+system.py          SystemService behind the Settings dialog: versions, update check, updater
+                   run and restart, cookies and proxy (Phase 5)
+pylib.py           staged updates/resets of <data>/pylib, applied at startup (Phase 5)
+restart.py         ends the server with exit code 3 for Docker's restart policy (Phase 5)
 app.py             create_app(): routes, middleware, lifespan (start/stop JobManager, janitor)
 urls.py            link cleanup (pure functions, no I/O)
 ytdlp/             every yt-dlp touchpoint (ADR-0009)
@@ -99,6 +114,9 @@ ytdlp/             every yt-dlp touchpoint (ADR-0009)
   params.py        job spec → YoutubeDL params (output forced into the job folder)
   download.py      runs one download inside the worker: info.json → download_with_info_file,
                    yt-dlp hooks → stage/progress/log reports
+  update.py        versions, PyPI check, pip command, reading a staged install's version (Phase 5)
+  cookies.py       cookies.txt validation and storage (Phase 5)
+  proxy.py         proxy address check, masking and test request (Phase 5)
   catalog.py       option catalog from yt-dlp's parser (Phase 6)
   errors.py        yt-dlp exception/message → error code mapping
 jobs/
@@ -108,6 +126,7 @@ jobs/
   janitor.py       cleanup loop, disk guard
 web/
   api.py           JSON endpoints
+  system.py        /api/system/* endpoints (Phase 5)
   pages.py         index/login pages: assets read, hashed and gzipped once at startup, served
                    under /assets/<version>/ (one hash over the whole set, so the ES modules'
                    relative imports stay in one version); the icon sprite is inlined into the page
@@ -119,7 +138,9 @@ web/
                    guard, limits (Phase 8)
 static/            index.html, login.html, app.css, favicon.svg, icons.svg (sprite),
                    js/main.js (boot, input, flow), state.js (state machine, preferences),
-                   api.js (fetch, EventSource), ui.js (rendering), save.js (save dialog, fallback)
+                   api.js (fetch, EventSource), ui.js (rendering), save.js (save dialog, fallback),
+                   settings.js (Settings dialog; imported on first open, not part of the first
+                   load, Phase 5)
 ```
 
 ## Format option IDs
@@ -168,7 +189,10 @@ With `options.lang`, converted audio uses `bestaudio[language=L]/bestaudio/best`
 
 `quiet`, `noprogress`, `no_color`, custom `logger`, `cachedir=<data>/cache`, `windowsfilenames=True`,
 `noplaylist=True` (unless a playlist is requested), `proxy` and `cookiefile` from settings,
-`max_filesize` from config, `socket_timeout=20`, JS runtime configuration (Deno by default). Output
+`max_filesize` from config, `socket_timeout=20`, JS runtime configuration (Deno by default), and with
+`LDLP_POT_PROVIDER_URL` `extractor_args={"youtubepot-bgutilhttp": {"base_url": [url]}}` (ADR-0011).
+`proxy` is `LDLP_PROXY`, else the one from `settings.json`; a job's worker gets the settings in
+force when it starts. Output
 template and paths are always set by the server. Probes also set `extract_flat="in_playlist"` so a
 playlist result comes back cheaply (Phase 1 rejects it; Phase 7 lists it).
 
@@ -190,7 +214,8 @@ playlist result comes back cheaply (Phase 1 rejects it; Phase 7 lists it).
 | `LDLP_MAX_FILESIZE` | `4G` | Passed to yt-dlp `max_filesize` |
 | `LDLP_MIN_FREE_DISK` | `1G` | Refuse new jobs below this free space |
 | `LDLP_PROXY` | — | Proxy for yt-dlp (also settable in Settings) |
-| `LDLP_POT_PROVIDER_URL` | — | bgutil PO-token provider base URL (Phase 5) |
+| `LDLP_POT_PROVIDER_URL` | — | bgutil PO-token provider base URL; also loads the plugin (Phase 5, ADR-0011) |
+| `LDLP_AUTO_RESTART` | `false` | `true` when a supervisor restarts the app after it exits (Docker's restart policy; the compose file sets it): after a yt-dlp update the app exits with code 3 by itself. Otherwise the updater asks for a manual restart (Phase 5) |
 | `LDLP_SSRF_GUARD` | `true` | Block private/loopback/link-local targets (Phase 8) |
 | `LDLP_LOG_LEVEL` | `info` | Logging level, for uvicorn and the app's own `ldlp.*` loggers |
 
@@ -199,4 +224,6 @@ playlist result comes back cheaply (Phase 1 rejects it; Phase 7 lists it).
 - Runtime: `starlette`, `uvicorn[standard]`, `yt-dlp[default]` (includes `yt-dlp-ejs`, `mutagen`,
   `brotli`, `certifi`, `websockets`, `pycryptodomex`).
 - Dev: `pytest`, `httpx2` (required by Starlette's `TestClient` since Starlette 1.10), `ruff`.
-- System: ffmpeg/ffprobe, Deno ≥ 2.3.
+- System: ffmpeg/ffprobe, Deno ≥ 2.3; pip in the base interpreter for the in-app updater (the
+  image's system Python has it; uv's venv doesn't need it).
+- Optional, image only: the `bgutil-ytdlp-pot-provider` yt-dlp plugin (ADR-0011).
