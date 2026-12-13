@@ -8,6 +8,9 @@ dicts (``t`` is the message type):
 - ``{"t": "log", "level": "info", "msg": "…", "ts": 1765540000.1}``
 - ``{"t": "done", "path": "<job>/Song.mp3", "size": 4120000}`` — last message on success
 - ``{"t": "error", "code": "network", "detail": "…", "message": None, "hint": None}`` — on failure
+- playlist jobs (Phase 7): ``{"t": "item", "index": 3, "state": …}`` per item (see
+  ``ldlp.ytdlp.download.run_playlist``), progress with ``"item"``, and at the end
+  ``{"t": "done", "finished": 9, "failed": 1}``
 
 On POSIX the worker starts its own process group (``os.setsid``), so cancel can signal it together
 with its ffmpeg and Deno children. On Windows (development only) cancel kills the process tree with
@@ -47,10 +50,12 @@ class WorkerSpec:
     option_id: str
     options: dict[str, Any]  # ldlp.ytdlp.params.JobOptions fields
     url: str | None = None  # set: no probe info, extract first
+    playlist: bool = False  # a playlist job: <job>/playlist.json lists the items
 
 
-class ParentGone(Exception):
-    """The server end of the pipe is closed: stop working."""
+class ParentGone(BaseException):
+    """The server end of the pipe is closed: stop working. A ``BaseException``, so neither a
+    playlist's per-item error handling nor yt-dlp swallows it."""
 
 
 class PipeReporter:
@@ -90,6 +95,12 @@ def main(spec: WorkerSpec, conn: Connection) -> None:
         from ldlp.ytdlp.params import JobOptions
 
         options = JobOptions(**spec.options)
+        if spec.playlist:
+            finished, failed = download.run_playlist(
+                spec.settings, Path(spec.job_dir), spec.option_id, options, reporter
+            )
+            reporter.send({"t": "done", "finished": finished, "failed": failed})
+            return
         path = download.run(
             spec.settings, Path(spec.job_dir), spec.option_id, options, reporter, url=spec.url
         )

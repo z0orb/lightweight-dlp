@@ -63,3 +63,35 @@ def record_proxy(spec, conn) -> None:
     path.write_text(str(spec.settings.proxy))
     conn.send({"t": "done", "path": str(path), "size": path.stat().st_size})
     conn.close()
+
+
+def playlist(spec, conn) -> None:
+    """Plays a playlist job like ``download.run_playlist``: items titled "fail" fail, the others
+    become ``NN - title.mp3`` in their own folder; waits while more than one finished item
+    waits for the browser."""
+    import json
+
+    job_dir = Path(spec.job_dir)
+    data = json.loads((job_dir / "playlist.json").read_text(encoding="utf-8"))
+    finished = failed = 0
+    for entry in data["entries"]:
+        index = entry["index"]
+        while sum(1 for p in job_dir.glob("item-*") if p.is_dir()) > 1:
+            time.sleep(0.02)
+        conn.send(
+            {"t": "item", "index": index, "state": "preparing", "label": "Getting video info"}
+        )
+        conn.send({"t": "item", "index": index, "state": "downloading", "label": "Downloading"})
+        conn.send({"t": "progress", "item": index, "pct": 50.0, "bytes": 5, "total": 10})
+        if entry["title"] == "fail":
+            conn.send({"t": "item", "index": index, "state": "error", "code": "unavailable"})
+            failed += 1
+            continue
+        folder = job_dir / f"item-{index:05d}"
+        folder.mkdir()
+        path = folder / f"{index:02d} - {entry['title']}.mp3"
+        path.write_bytes(b"ID3" + bytes([index]) * 997)
+        conn.send({"t": "item", "index": index, "state": "ready", "path": str(path), "size": 1000})
+        finished += 1
+    conn.send({"t": "done", "finished": finished, "failed": failed})
+    conn.close()

@@ -5,6 +5,9 @@ queued ──▶ preparing ──▶ downloading ──▶ processing ──▶ 
    └──────────────────────────────────────────────────────────┴──▶ error | cancelled | expired
 ```
 
+A playlist job (Phase 7) runs its items one after another in the same worker; each item has its
+own small state (:class:`Item`) and the job stays ``downloading`` until the last one is done.
+
 Every job keeps its events in a ring buffer (the last 500) so an SSE client that reconnects with
 ``Last-Event-ID`` gets exactly the events it missed (ADR-0004).
 """
@@ -115,6 +118,56 @@ class EventLog:
         await self._signal.wait()
 
 
+class ItemState(StrEnum):
+    """One playlist item: ``queued → preparing → downloading → processing → ready → delivered``,
+    or ``error``."""
+
+    QUEUED = "queued"
+    PREPARING = "preparing"
+    DOWNLOADING = "downloading"
+    PROCESSING = "processing"
+    READY = "ready"
+    DELIVERED = "delivered"
+    ERROR = "error"
+
+    @property
+    def is_end(self) -> bool:
+        return self in (ItemState.DELIVERED, ItemState.ERROR)
+
+
+ITEM_FLOW = (
+    ItemState.QUEUED,
+    ItemState.PREPARING,
+    ItemState.DOWNLOADING,
+    ItemState.PROCESSING,
+    ItemState.READY,
+    ItemState.DELIVERED,
+)
+
+
+@dataclass(slots=True)
+class Item:
+    index: int  # 1-based position in the playlist
+    title: str | None = None
+    state: ItemState = ItemState.QUEUED
+    label: str | None = None
+    filename: str | None = None
+    size: int | None = None
+    path: Path | None = None
+    error: dict[str, str] | None = None
+    claimed: bool = False  # taken by the ZIP stream: no longer offered as a single file
+
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            "index": self.index,
+            "title": self.title,
+            "state": str(self.state),
+            "filename": self.filename,
+            "size": self.size,
+            "error": self.error,
+        }
+
+
 @dataclass(slots=True, eq=False)  # compared and hashed by identity
 class Job:
     id: str
@@ -142,6 +195,14 @@ class Job:
     pid: int | None = None
     outcome: dict[str, Any] | None = None  # the worker's last message: "done" or "error"
     task: asyncio.Task | None = field(default=None, repr=False)
+    # Playlist jobs (Phase 7): {"id", "title", "count"} and the selected items by index.
+    playlist: dict[str, Any] | None = None
+    items: dict[int, Item] = field(default_factory=dict)
+    zip_open: bool = False  # a ZIP stream is delivering the items
+
+    @property
+    def is_playlist(self) -> bool:
+        return self.playlist is not None
 
     def publish(self, type: str, data: dict[str, Any]) -> Event:
         return self.events.append(type, data)
@@ -157,4 +218,15 @@ class Job:
             "filename": self.filename,
             "size": self.size,
             "error": self.error,
+        } | (self._playlist_snapshot() if self.is_playlist else {})
+
+    def _playlist_snapshot(self) -> dict[str, Any]:
+        states = [item.state for item in self.items.values()]
+        return {
+            "playlist": {
+                **self.playlist,
+                "done": sum(s in (ItemState.READY, ItemState.DELIVERED) for s in states),
+                "failed": states.count(ItemState.ERROR),
+            },
+            "items": [item.snapshot() for item in self.items.values()],
         }

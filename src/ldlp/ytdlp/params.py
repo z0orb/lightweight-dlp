@@ -20,12 +20,14 @@ from yt_dlp.postprocessor.sponsorblock import SponsorBlockPP
 
 from ldlp.ytdlp.errors import LdlpError
 from ldlp.ytdlp.formats import (
+    BEST_AUDIO_ID,
     CONTAINERS,
     CONVERSIONS,
     VIDEO_FORMAT,
     VIDEO_FORMAT_WEBM,
     VIDEO_SORT,
     Conversion,
+    select_format,
 )
 from ldlp.ytdlp.guard import FORMAT_KEYS, FORMAT_PPS, Checked, check_template
 
@@ -34,6 +36,9 @@ from ldlp.ytdlp.guard import FORMAT_KEYS, FORMAT_PPS, Checked, check_template
 OUTTMPL = "%(title,id).120B.%(ext)s"
 # "03 - Chapter title.opus" for "Split by chapters".
 CHAPTER_OUTTMPL = "%(section_number)02d - %(section_title,title).110B.%(ext)s"
+# "03 - Song title.opus" for playlist items (Phase 7); the number is padded to the list's length.
+PLAYLIST_OUTTMPL = "%(playlist_index)0{width}d - %(title,id).110B.%(ext)s"
+MAX_ITEMS = 5000  # playlist items one job may name
 SPONSORBLOCK_API = "https://sponsor.ajay.app"
 SPONSORBLOCK_CATEGORIES = frozenset(SponsorBlockPP.CATEGORIES)
 # The order yt-dlp's own CLI puts postprocessors in (``yt_dlp.get_postprocessors``); options from
@@ -117,6 +122,7 @@ _OPTION_KEYS = {
     "split_chapters",
     "argv",
     "override_format",
+    "items",
 }
 # "processing" stage labels by yt-dlp's postprocessor key (without "FFmpeg"), for those the page
 # doesn't label itself.
@@ -131,7 +137,7 @@ _PP_LABELS = {
     "EmbedThumbnail": "Adding cover art",
 }
 
-Family = Literal["orig", "convert", "video", "file"]
+Family = Literal["orig", "bestaudio", "convert", "video", "file"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,14 +146,14 @@ class Option:
 
     id: str
     family: Family
-    format_id: str | None = None  # orig
+    format_id: str | None = None  # orig (bestaudio: the best audio of each video, for playlists)
     conversion: Conversion | None = None  # convert
     height: int | None = None  # video
     container: str | None = None  # video: mp4/mkv/webm; file: the file's own extension
 
     @property
     def is_audio(self) -> bool:
-        return self.family in ("orig", "convert")
+        return self.family in ("orig", "bestaudio", "convert")
 
 
 @dataclass(frozen=True, slots=True)
@@ -169,6 +175,7 @@ class JobOptions:
     split_chapters: bool = False
     argv: tuple[str, ...] = ()  # the user's yt-dlp flags (checked by ldlp.ytdlp.guard)
     override_format: bool = False  # the flags may change the format chosen on the page
+    items: tuple[int, ...] = ()  # playlist jobs: the 1-based items to download (empty: all)
 
     @classmethod
     def from_json(cls, raw: object) -> JobOptions:
@@ -199,6 +206,7 @@ class JobOptions:
             if not isinstance(argv, list) or not all(isinstance(a, str) for a in argv):
                 raise LdlpError("bad_request", "argv must be a list of strings")
             values["argv"] = tuple(argv)
+        values["items"] = _items(raw.get("items"))
         return cls(**values)
 
     @property
@@ -228,6 +236,27 @@ def _trim(raw: object) -> dict[str, float | None]:
     if start is not None and end is not None and end <= start:
         raise LdlpError("invalid_option", "The trim end must come after its start.")
     return {"trim_start": start, "trim_end": end}
+
+
+def _items(raw: object) -> tuple[int, ...]:
+    if raw is None:
+        return ()
+    if (
+        not isinstance(raw, list)
+        or not raw
+        or len(raw) > MAX_ITEMS
+        or not all(isinstance(n, int) and not isinstance(n, bool) for n in raw)
+    ):
+        raise LdlpError("bad_request", f"items must be a list of 1 to {MAX_ITEMS} item numbers")
+    if not all(1 <= n <= 100_000 for n in raw):
+        raise LdlpError("invalid_option", "Item numbers start at 1.")
+    return tuple(sorted(set(raw)))
+
+
+def playlist_template(count: int) -> str:
+    """The playlist file name template, numbered with as many digits as the list needs (at least
+    two), so the files sort in playlist order."""
+    return PLAYLIST_OUTTMPL.format(width=max(2, len(str(count))))
 
 
 def _sponsorblock(raw: object) -> tuple[str, ...]:
@@ -291,6 +320,8 @@ def parse_option(option_id: object) -> Option:
     if not isinstance(option_id, str) or len(option_id) > 100:
         raise LdlpError("invalid_option", "option_id must be a string")
     parts = option_id.split(":")
+    if option_id == BEST_AUDIO_ID:
+        return Option(option_id, "bestaudio")
     if len(parts) == 3:
         kind, first, second = parts
         if kind == "a" and first == "orig" and _FORMAT_ID.fullmatch(second):
@@ -319,7 +350,7 @@ def check_option(option: Option, info: dict[str, Any]) -> None:
     elif option.family == "file":
         if not any(f.get("ext") == option.container for f in formats):
             raise LdlpError("invalid_option", f"no {option.container} file is available")
-    elif not formats:  # convert
+    elif not formats:  # bestaudio, convert
         raise LdlpError("invalid_option", "this video has no formats")
 
 
@@ -339,8 +370,11 @@ def final_ext(option: Option, info: dict[str, Any] | None) -> str | None:
         return option.conversion.ext
     if option.family in ("video", "file"):
         return option.container
-    fmt = _find_format(info, option.format_id) if info else None
-    if fmt is None:
+    if option.family == "bestaudio":
+        fmt = select_format(info, "bestaudio/best") if info else None
+    else:
+        fmt = _find_format(info, option.format_id) if info else None
+    if fmt is None or fmt.get("acodec") == "none":
         return None
     ext = str(fmt.get("ext") or "")
     if ext in FFmpegExtractAudioPP.COMMON_AUDIO_EXTS:
@@ -392,6 +426,10 @@ def build_plan(
         params["format"] = option.format_id
         # "best" keeps the source codec: the stream is remuxed (Opus → .opus, AAC → .m4a),
         # never re-encoded.
+        postprocessors.append({"key": "FFmpegExtractAudio", "preferredcodec": "best"})
+        labels["ExtractAudio"] = "Extracting the audio"
+    elif option.family == "bestaudio":
+        params["format"] = _with_lang("bestaudio/best", options.lang, audio_only=True)
         postprocessors.append({"key": "FFmpegExtractAudio", "preferredcodec": "best"})
         labels["ExtractAudio"] = "Extracting the audio"
     elif option.family == "convert":

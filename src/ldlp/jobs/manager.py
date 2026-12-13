@@ -6,6 +6,10 @@
   messages and hands them to the event loop with ``call_soon_threadsafe``; everything that changes
   a job happens on the event loop.
 - A job moves forward only (``FLOW``); end states are final.
+- A playlist job (Phase 7) keeps one :class:`Item` per selected item. Its worker downloads them in
+  turn; each finished item is offered at ``/api/jobs/{id}/items/{n}/file`` (or taken by the ZIP
+  stream) and its folder deleted once delivered. The job is ``ready`` when the worker is done and
+  ``delivered`` when no finished item is left to fetch.
 """
 
 import asyncio
@@ -27,10 +31,10 @@ from typing import Any
 from ldlp.config import Settings
 from ldlp.jobs import worker
 from ldlp.jobs.janitor import Janitor, free_disk, remove_tree
-from ldlp.jobs.models import FLOW, Job, JobState
+from ldlp.jobs.models import FLOW, ITEM_FLOW, Item, ItemState, Job, JobState
 from ldlp.urls import site_name
 from ldlp.ytdlp import guard
-from ldlp.ytdlp.download import INFO_FILE
+from ldlp.ytdlp.download import INFO_FILE, PLAYLIST_FILE, item_dir
 from ldlp.ytdlp.errors import ERRORS, LdlpError
 from ldlp.ytdlp.params import (
     JobOptions,
@@ -39,6 +43,7 @@ from ldlp.ytdlp.params import (
     job_ext,
     name_template,
     parse_option,
+    playlist_template,
     suggested_name,
 )
 from ldlp.ytdlp.probe import ProbeService
@@ -48,6 +53,7 @@ log = logging.getLogger("ldlp.jobs")
 TERM_GRACE_S = 3.0  # SIGTERM → SIGKILL
 KILL_WAIT_S = 10.0  # after SIGKILL, how long to wait for the worker to be gone
 _WORKER_STAGES = {"preparing", "downloading", "processing"}
+_PLAYLIST_FAMILIES = {"bestaudio", "convert", "video"}
 _PROGRESS_KEYS = ("pct", "bytes", "total", "speed", "eta")
 
 
@@ -143,6 +149,11 @@ class JobManager:
             info = self._probe.get_info(probe_id)
             if info is None:
                 raise LdlpError("probe_expired")
+            if info.get("_type") == "playlist":
+                return await self._create_playlist(option, job_options, info, probe_id, user)
+        if job_options.items:
+            raise LdlpError("invalid_option", "items is only for playlists")
+        if info is not None:
             check_option(option, info)
         elif url is None:
             raise LdlpError("bad_request", "send probe_id or url")
@@ -173,6 +184,66 @@ class JobManager:
         self._enqueue(job)
         return job
 
+    async def _create_playlist(
+        self,
+        option,
+        options: JobOptions,
+        info: dict[str, Any],
+        probe_id: str,
+        user: guard.Checked | None,
+    ) -> Job:
+        """A playlist job: the selected items, one after another, in one worker."""
+        if option.family not in _PLAYLIST_FAMILIES:
+            raise LdlpError("invalid_option", "Choose one of the playlist's formats.")
+        check_options(option, options, None)
+        entries = {int(e["index"]): e for e in info.get("entries") or []}
+        wanted = options.items or tuple(entries)
+        if not wanted:
+            raise LdlpError("invalid_option", "This playlist has no items.")
+        missing = [n for n in wanted if n not in entries]
+        if missing:
+            raise LdlpError("invalid_option", f"Item {missing[0]} isn't in the playlist.")
+        user_template = user is not None and (user.params.get("outtmpl") or {}).get("default")
+        if options.filename_tpl is None and not user_template:
+            options = dataclasses.replace(options, filename_tpl=playlist_template(len(entries)))
+        self._check_disk()
+
+        title = str(info.get("title") or info.get("id") or "Playlist")
+        job_id = new_job_id()
+        job = Job(
+            id=job_id,
+            dir=self.jobs_dir / job_id,
+            option_id=option.id,
+            created=self.clock(),
+            options=options,
+            probe_id=probe_id,
+            source=info.get("webpage_url"),
+            playlist={"id": info.get("id"), "title": title, "count": len(wanted)},
+            items={n: Item(n, entries[n].get("title")) for n in wanted},
+        )
+        job.suggested_name = suggested_name({"title": title, "id": "playlist"}, "zip")
+        listing = {
+            "id": info.get("id"),
+            "title": title,
+            "count": len(entries),
+            "entries": [entries[n] for n in wanted],
+        }
+        self.jobs[job_id] = job
+        try:
+            await asyncio.to_thread(self._write_playlist, job, listing)
+        except BaseException:
+            self.jobs.pop(job_id, None)
+            await asyncio.to_thread(remove_tree, job.dir)
+            raise
+        log.info("job %s created: playlist of %d items, %s", job_id, len(wanted), option.id)
+        self._enqueue(job)
+        return job
+
+    def _write_playlist(self, job: Job, listing: dict[str, Any]) -> None:
+        job.dir.mkdir(parents=True)
+        with (job.dir / PLAYLIST_FILE).open("w", encoding="utf-8") as file:
+            json.dump(listing, file, separators=(",", ":"))
+
     async def cancel(self, job: Job) -> None:
         """``DELETE /api/jobs/{id}``: stop a queued or running job, or discard a finished one."""
         if job.state.is_active:
@@ -197,6 +268,26 @@ class JobManager:
         job.publish("state", {"state": str(job.state)})
         job.publish("delivered", {})
         log.info("job %s delivered", job.id)
+
+    def mark_item_delivered(self, job: Job, index: int, *, finish: bool = True) -> None:
+        """A playlist item's last byte went out (single file or ZIP): its folder goes, so the
+        worker may start the next item. ``finish``: deliver the job once nothing is left."""
+        item = job.items.get(index)
+        if item is None or item.state is not ItemState.READY:
+            return
+        item.state = ItemState.DELIVERED
+        item.path = None
+        job.publish("item", {"index": index, "state": str(item.state)})
+        self._remove_soon(item_dir(job.dir, index))
+        if finish:
+            self._playlist_settled(job)
+
+    def _playlist_settled(self, job: Job) -> None:
+        """Deliver a finished playlist job once every finished item has been fetched."""
+        if job.state is not JobState.READY or job.zip_open:
+            return
+        if not any(item.state is ItemState.READY for item in job.items.values()):
+            self.mark_delivered(job)
 
     def expire(self, job: Job) -> None:
         """Called by the janitor: a ready file nobody fetched within ``JOB_TTL_MIN``."""
@@ -265,7 +356,9 @@ class JobManager:
         if free_disk(self.jobs_dir) < self.settings.min_free_disk:
             self._fail(job, LdlpError("disk_full"))
             return
-        if job.url is not None:
+        if job.is_playlist:
+            self._advance(job, JobState.DOWNLOADING, f"Downloading {len(job.items)} items")
+        elif job.url is not None:
             self._advance(job, JobState.PREPARING, "Getting video info")
         else:
             self._advance(job, JobState.DOWNLOADING, f"Downloading from {site_name(job.source)}")
@@ -277,6 +370,7 @@ class JobManager:
             option_id=job.option_id,
             options=dataclasses.asdict(job.options),
             url=job.url,
+            playlist=job.is_playlist,
         )
         reader, writer = self._ctx.Pipe(duplex=False)
         process = self._ctx.Process(
@@ -345,11 +439,16 @@ class JobManager:
         if job.cancel_requested or job.state.is_end or not isinstance(message, dict):
             return
         kind = message.get("t")
-        if kind == "stage" and message.get("stage") in _WORKER_STAGES:
+        if kind == "stage" and message.get("stage") in _WORKER_STAGES and not job.is_playlist:
             self._advance(job, JobState(message["stage"]), str(message.get("label") or ""))
+        elif kind == "item" and job.is_playlist:
+            self._on_item(job, message)
         elif kind == "progress" and job.state is JobState.DOWNLOADING:
             job.progress = {key: message.get(key) for key in _PROGRESS_KEYS}
-            job.publish("progress", {"stage": "downloading", **job.progress})
+            data = {"stage": "downloading", **job.progress}
+            if job.is_playlist and message.get("item") in job.items:
+                data["item"] = message["item"]
+            job.publish("progress", data)
         elif kind == "log":
             job.publish(
                 "log",
@@ -362,11 +461,92 @@ class JobManager:
         elif kind in ("done", "error"):
             job.outcome = message
 
+    def _on_item(self, job: Job, message: dict[str, Any]) -> None:
+        index = message.get("index")
+        item = job.items.get(index) if isinstance(index, int) else None
+        if item is None or item.state.is_end or item.state is ItemState.READY:
+            return
+        state = message.get("state")
+        if state in _WORKER_STAGES:
+            new = ItemState(state)
+            if ITEM_FLOW.index(new) < ITEM_FLOW.index(item.state):
+                return
+            item.state = new
+            item.label = str(message.get("label") or "")
+            job.publish("item", {"index": index, "state": state, "label": item.label})
+        elif state == "ready":
+            path = Path(str(message.get("path") or ""))
+            try:
+                valid = path.is_file() and path.resolve().is_relative_to(job.dir.resolve())
+            except OSError:
+                valid = False
+            if not valid:
+                self._item_failed(job, item, LdlpError("internal", "The finished file is missing."))
+                return
+            item.state = ItemState.READY
+            item.path = path
+            item.filename = path.name
+            item.size = path.stat().st_size
+            job.publish(
+                "item",
+                {
+                    "index": index,
+                    "state": "ready",
+                    "filename": item.filename,
+                    "size": item.size,
+                    "file_url": f"/api/jobs/{job.id}/items/{index}/file",
+                },
+            )
+            log.info("job %s: item %d ready: %s", job.id, index, item.filename)
+        elif state == "error":
+            code = message.get("code")
+            error = LdlpError(
+                code if code in ERRORS else "internal",
+                str(message.get("detail") or ""),
+                message.get("message"),
+                message.get("hint"),
+            )
+            self._item_failed(job, item, error)
+
+    def _item_failed(self, job: Job, item: Item, error: LdlpError) -> None:
+        item.state = ItemState.ERROR
+        item.error = error.to_dict()
+        job.publish("item", {"index": item.index, "state": "error", "error": item.error})
+        log.info("job %s: item %d failed: %s", job.id, item.index, error)
+
+    def _playlist_done(self, job: Job) -> None:
+        """The worker went through every item."""
+        for item in job.items.values():
+            if item.state not in (ItemState.READY, ItemState.DELIVERED, ItemState.ERROR):
+                self._item_failed(job, item, LdlpError("internal", "The item wasn't downloaded."))
+        states = [item.state for item in job.items.values()]
+        finished = sum(s in (ItemState.READY, ItemState.DELIVERED) for s in states)
+        failed = states.count(ItemState.ERROR)
+        if not finished:
+            self._fail(job, LdlpError("playlist_failed", f"{failed} of {failed} items failed"))
+            return
+        job.ready_at = self.clock()
+        job.filename = job.suggested_name
+        self._advance(job, JobState.READY, "Ready")
+        job.publish(
+            "ready",
+            {
+                "finished": finished,
+                "failed": failed,
+                "filename": job.suggested_name,
+                "zip_url": f"/api/jobs/{job.id}/zip",
+            },
+        )
+        log.info("job %s ready: %d items, %d failed", job.id, finished, failed)
+        self._playlist_settled(job)
+
     def _finish(self, job: Job, exitcode: int | None) -> None:
         if job.cancel_requested or job.state.is_end:
             return  # cancel() decides the end state
         outcome = job.outcome or {}
-        if outcome.get("t") == "done":
+        if outcome.get("t") == "done" and job.is_playlist:
+            self._playlist_done(job)
+        elif outcome.get("t") == "done":
             self._ready(job, outcome)
         elif outcome.get("t") == "error":
             code = outcome.get("code")
@@ -464,7 +644,10 @@ class JobManager:
             job.publish("cancelled", {})
 
     def _remove_dir_soon(self, job: Job) -> None:
-        task = asyncio.create_task(asyncio.to_thread(remove_tree, job.dir))
+        self._remove_soon(job.dir)
+
+    def _remove_soon(self, path: Path) -> None:
+        task = asyncio.create_task(asyncio.to_thread(remove_tree, path))
         self._background.add(task)
         task.add_done_callback(self._background.discard)
 
