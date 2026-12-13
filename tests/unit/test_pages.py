@@ -2,6 +2,8 @@
 
 import gzip
 import re
+import runpy
+from pathlib import Path
 
 import pytest
 
@@ -9,6 +11,8 @@ from conftest import local_client
 from ldlp.app import create_app
 from ldlp.config import Settings
 from ldlp.web import pages
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture(autouse=True)
@@ -120,3 +124,9 @@ def test_unknown_assets_are_not_found(built, path):
 def test_gzip_bodies_match(built):
     for asset in built.first_load().values():
         assert gzip.decompress(asset.gzipped) == asset.body
+
+
+def test_first_load_is_within_budget():
+    budget = runpy.run_path(str(ROOT / "scripts" / "check_budget.py"))
+    total = sum(packed for _, packed in budget["measure"]().values())
+    assert total <= budget["BUDGET"] == 30 * 1024
