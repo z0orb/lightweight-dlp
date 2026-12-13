@@ -14,8 +14,8 @@ VPS is bought, any time after Phase 4.
 | 3 | Primary-flow UI (MVP) | Local | **Done** | `v0.1.0` |
 | 4 | Container & local deployment | Local | **Done** | `v0.2.0` |
 | 5 | YouTube resilience & yt-dlp maintenance | Local | **Done** | — |
-| 6 | Advanced options (full yt-dlp coverage) | Local | Next | — |
-| 7 | Playlists, multi-file delivery & polish | Local | Not started | `v1.0.0` |
+| 6 | Advanced options (full yt-dlp coverage) | Local | **Done** | — |
+| 7 | Playlists, multi-file delivery & polish | Local | Next | `v1.0.0` |
 | 8 | Access control & hardening | VPS | Waiting for VPS | — |
 | 9 | VPS deployment | VPS | Waiting for VPS | next minor |
 
@@ -26,6 +26,78 @@ Open a session with `lightweight-dlp/` as the working directory and prompt:
 > Implement Phase N per docs/spec/phases/phase-N.md
 
 ## Log
+
+### Phase 6 — Advanced options (full yt-dlp coverage) (2026-12-13)
+
+**Acceptance**
+- [x] The catalog lists every option of yt-dlp's parser: **323 = 323** (292 in 16 groups + 31
+      deprecated spellings in a last group), for 2026.12.06 (venv) and 2026.12.12 (container,
+      updated in the app). 57 denied, each shown disabled with its reason ("Turned off here: …").
+      Contract test compares the flags with the parser's own tables.
+- [x] Search over the full catalog: ≤ 2.5 ms per search including the browser's re-layout
+      (27 searches in the built-in browser, all 323 rows shown again included; the filter alone
+      ≤ 0.6 ms). Off-screen rows use `content-visibility: auto` (without it, showing all rows
+      again took ~20 ms).
+- [x] Tags and cover art: offline integration tests read them back with mutagen (MP3: title,
+      artist, APIC cover, chapters; FLAC: tags + picture; off when asked). Trim: offline 2–5 s →
+      3.0 s; live 30–60 s → **30.00 s** (MP3 and the original Opus). SponsorBlock: offline the
+      segment is cut (10 s → 7 s); live on `pVzRTmdd9j0` the two segments (83.3 s) were removed
+      exactly (315.8 → 232.5 s). Also live: split by chapters → ZIP of 4 tracks without the whole
+      file; subtitles in an MP4 (`mov_text`, eng) and as files (`.en.srt` + `.mkv` in a ZIP).
+- [x] `--exec "rm -rf /"` → "Runs commands on the server."; `-o /etc/x` → "Use a file name, not a
+      path: …"; `--audio-quality 0` accepted (unit tests, the API in the container, the dialog in
+      the browser). A job with a denied flag is refused with `422 invalid_option` naming the flag.
+- [x] First load 22.8 KB of 30 (`more.js` 2.6 KB is in it); `options.js` and the catalog (18 KB
+      gzipped) load only when the dialog opens.
+- [x] Presets save and restore (dialog: save "FLAC + chapters" → Reset → Load brings back the chip,
+      the raw flags and the override switch; stored in `localStorage["ldlp:presets"]`).
+- [x] `uv run ruff check`, `uv run ruff format --check`, `uv run pytest` — 786 passed (+ 13
+      integration, 9 of them new).
+- Checked in the built-in browser at desktop and 360 px, dark and light; the container rebuilt with
+  Phase 6: idle after a probe **68.0 MB**, job peak 159.8–175.8 MB; opening the dialog adds
+  0.5 MB (`docs/perf.md` → Phase 6).
+
+**Deviations from the spec** (written back into `01-architecture.md`, `02-api.md`, `03-ux.md`,
+`04-security.md`, `05-ops.md`, `phase-6.md`, ADR-0008)
+- **Guard in its own module** (`ytdlp/guard.py`) with a first pass through yt-dlp's parser whose
+  options are wrapped: a denied option is refused *before* it runs (`--version` would exit,
+  `--config-locations` would read a file during `parse_options`). Denied by `dest`, so every
+  spelling and abbreviation is covered.
+- **Deny-list grew** beyond the spec's: `--use-postprocessor` (can load `Exec`), `--downloader`,
+  `--downloader-args`, `--postprocessor-args` (raw ffmpeg arguments read/write any file),
+  `--js-runtimes`, `--remote-components`, `--enable-file-urls`, `--client-certificate*`,
+  `--write-pages`/`--load-pages`, `--proxy` (decided here, see Phase 5's note: the probe's stream
+  links only work from the address that fetched them, so the proxy stays in Settings), the
+  list/help/version options, `--no-windows-filenames`. Flags that would download nothing
+  (`--simulate`, `-O`, `--skip-download`) are refused after parsing.
+- **Catalog not cached on disk**: built in memory on first request (~8 ms); `dump-options` writes a
+  file on request. `ETag` revalidation (`no-cache`) instead of long `max-age`: an in-app update
+  changes the catalog under the same URL.
+- **Trim cuts the downloaded file** (ModifyChapters `remove_ranges`, stream copy) instead of
+  `download_ranges`: live, `--download-sections` with copy came back 40 s for a 30 s trim (ffmpeg
+  starts at the remote stream's previous seek point) and took 130 s; the local cut is exact and
+  took 6 s. The raw `--download-sections` flag stays available and replaces Trim.
+- **Several files → one ZIP** built by the worker (stored, parts deleted after packing): split by
+  chapters, subtitle files and flags that keep extra files. Known before the job starts, so the save
+  dialog suggests `.zip`. "Split by chapters" drops the whole file once the chapters exist
+  (yt-dlp's CLI keeps it). Phase 7's playlist ZIP is streamed instead.
+- **Cover art & tags per type** (audio on, video off by default, both remembered); subtitles take
+  YouTube's automatic captions when nobody uploaded any; subtitle files are converted to SRT.
+- Extras: probe `meta.artist`/`meta.track` (for the "Artist - Title" save name); the Download
+  size scales with a trim; the More options summary counts what's on; with the user's `-v` the job
+  log shows yt-dlp's debug lines; postprocessors that run before the download (SponsorBlock…) no
+  longer move a job to "processing" early.
+
+**Notes for the next phase**
+- Playlists (Phase 7): `params.is_multi_file` / `download._pack` pack one job's files; a playlist
+  should stream its ZIP (`/api/jobs/{id}/zip`) instead, so disk use stays at one item. `outputs()`
+  already lists a job folder's files recursively.
+- `options.split_chapters`, `subs_mode == "file"` and `user.extra_files` decide the ZIP *before*
+  the job runs; a split of a video without chapters still arrives as a ZIP of one file.
+- The More options and dialog state is saved with the other preferences when a download starts
+  (`ldlp:prefs` → `more`, `adv`); presets live in `ldlp:presets`.
+- yt-dlp's SponsorBlock API is `sponsor.ajay.app`; a failure there is only a warning, the download
+  continues uncut.
 
 ### Phase 5 — YouTube resilience & yt-dlp maintenance (2026-12-13)
 
