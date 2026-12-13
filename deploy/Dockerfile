@@ -4,10 +4,11 @@
 # Build from the repository root:  docker compose -f deploy/compose.yaml build
 #
 # Pinned tools (bump and rebuild to update; yt-dlp itself updates in-app from Phase 5):
-#   Python  3.14.11 (Debian trixie slim)
+#   Python  3.14.11 (Debian trixie slim; its own pip runs the in-app yt-dlp updater)
 #   uv      0.13.13 (build stage only)
 #   Deno    2.9.9   (yt-dlp-ejs runtime for YouTube's JavaScript challenges)
 #   ffmpeg  yt-dlp/FFmpeg-Builds month-end build, static, linux64 (amd64 only)
+#   bgutil-ytdlp-pot-provider 2.0.2 (yt-dlp plugin; used only with LDLP_POT_PROVIDER_URL, ADR-0011)
 
 ARG PYTHON_IMAGE=python:3.14.11-slim-trixie
 
@@ -27,6 +28,16 @@ t = tarfile.open('/tmp/ffmpeg.tar.xz'); \
 [t.extract(f'$FFMPEG_BUILD/bin/' + n, '/tmp/x', filter='data') for n in ('ffmpeg', 'ffprobe')]" \
  && mkdir /out && mv /tmp/x/${FFMPEG_BUILD}/bin/ffmpeg /tmp/x/${FFMPEG_BUILD}/bin/ffprobe /out/ \
  && chmod 0755 /out/ffmpeg /out/ffprobe
+
+# --- PO-token provider plugin: the wheel unpacked into a folder of its own, outside the venv ----
+# `python -m ldlp` puts the folder on sys.path only when LDLP_POT_PROVIDER_URL is set (ADR-0011).
+FROM ${PYTHON_IMAGE} AS plugins
+ARG POT_PLUGIN_WHEEL=https://files.pythonhosted.org/packages/fa/ac/9da2e48eb58bbeb2c56739eed37c0e4c17b3c20c4c53a49c5a62c47a1148/bgutil_ytdlp_pot_provider-2.0.2-py3-none-any.whl
+ADD --checksum=sha256:4f488008d25a715837df79472aad06ea052d20e14ad3a02609bbb0fbd746b8be \
+    ${POT_PLUGIN_WHEEL} /tmp/plugin.whl
+RUN python -c "import zipfile; zipfile.ZipFile('/tmp/plugin.whl').extractall('/out')" \
+ && python -m compileall -q /out \
+ && chmod -R a+rX,go-w /out
 
 # --- Python environment: dependencies first (cached), then the app as a regular package ------
 FROM ${PYTHON_IMAGE} AS build
@@ -53,6 +64,7 @@ RUN groupadd --system --gid 10001 ldlp \
 COPY --from=deno /deno /usr/local/bin/deno
 COPY --from=ffmpeg /out/ /usr/local/bin/
 COPY --from=build /app/.venv /app/.venv
+COPY --from=plugins /out/ /app/yt-dlp-plugins/
 
 # HOME and DENO_DIR point into the volume: the root filesystem is read-only and /tmp is a small
 # tmpfs that counts against the container's memory. PYTHONSAFEPATH keeps the working directory off
@@ -76,6 +88,8 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=4)"]
 
-# `python -m ldlp serve` (not bare uvicorn): it puts <data>/pylib first on sys.path, configures the
-# app's loggers and bounds the graceful shutdown. One uvicorn worker; jobs run in child processes.
+# `python -m ldlp serve` (not bare uvicorn): it switches to a staged yt-dlp update, puts
+# <data>/pylib first on sys.path, configures the app's loggers and bounds the graceful shutdown.
+# One uvicorn worker; jobs run in child processes. It exits with 3 after an in-app update, and the
+# restart policy (compose) starts it again with the new yt-dlp.
 CMD ["python", "-m", "ldlp", "serve", "--loop", "uvloop", "--http", "httptools", "--no-access-log"]
