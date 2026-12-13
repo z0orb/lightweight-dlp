@@ -130,3 +130,59 @@ def test_first_load_is_within_budget():
     budget = runpy.run_path(str(ROOT / "scripts" / "check_budget.py"))
     total = sum(packed for _, packed in budget["measure"]().values())
     assert total <= budget["BUDGET"] == 30 * 1024
+
+
+# --- contrast (WCAG 2.1 AA) ----------------------------------------------------------------------
+
+
+def _tokens(block: str) -> dict[str, str]:
+    return dict(re.findall(r"--([\w-]+):\s*(#[0-9a-fA-F]{6})", block))
+
+
+def _themes() -> dict[str, dict[str, str]]:
+    css = (pages.STATIC_DIR / "app.css").read_text(encoding="utf-8")
+    dark = _tokens(css.split("@media (prefers-color-scheme: light)")[0])
+    light = _tokens(css.split("@media (prefers-color-scheme: light)")[1].split("}\n}")[0])
+    return {"dark": dark, "light": light}
+
+
+def _luminance(hex_color: str) -> float:
+    def channel(c: int) -> float:
+        s = c / 255
+        return s / 12.92 if s <= 0.03928 else ((s + 0.055) / 1.055) ** 2.4
+
+    r, g, b = (int(hex_color[i : i + 2], 16) for i in (1, 3, 5))
+    return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+
+
+def contrast(a: str, b: str) -> float:
+    la, lb = sorted((_luminance(a), _luminance(b)), reverse=True)
+    return (la + 0.05) / (lb + 0.05)
+
+
+# (foreground, background, minimum): text needs 4.5:1, graphics such as the done check 3:1.
+PAIRS = [
+    ("text", "bg", 4.5),
+    ("text", "surface", 4.5),
+    ("text", "surface-2", 4.5),
+    ("muted", "bg", 4.5),
+    ("muted", "surface", 4.5),
+    ("muted", "surface-2", 4.5),
+    ("accent", "surface", 4.5),  # Best badge, links
+    ("accent", "surface-2", 4.5),  # Best badge on the selected row
+    ("accent", "bg", 4.5),
+    ("accent-ink", "accent", 4.5),  # primary button
+    ("danger", "bg", 4.5),  # log errors
+    ("danger", "surface", 3.0),  # error icon
+    ("warning", "bg", 4.5),  # log warnings
+    ("success", "surface", 3.0),  # done check circle
+    ("bg", "success", 3.0),  # the check mark on it
+]
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+@pytest.mark.parametrize(("fg", "bg", "minimum"), PAIRS)
+def test_token_contrast(theme, fg, bg, minimum):
+    tokens = _themes()[theme]
+    ratio = contrast(tokens[fg], tokens[bg])
+    assert ratio >= minimum, f"{theme}: --{fg} on --{bg} is {ratio:.2f}:1"
