@@ -15,7 +15,7 @@ VPS is bought, any time after Phase 4.
 | 4 | Container & local deployment | Local | **Done** | `v0.2.0` |
 | 5 | YouTube resilience & yt-dlp maintenance | Local | **Done** | — |
 | 6 | Advanced options (full yt-dlp coverage) | Local | **Done** | — |
-| 7 | Playlists, multi-file delivery & polish | Local | Next | `v1.0.0` |
+| 7 | Playlists, multi-file delivery & polish | Local | **Done** | `v1.0.0` |
 | 8 | Access control & hardening | VPS | Waiting for VPS | — |
 | 9 | VPS deployment | VPS | Waiting for VPS | next minor |
 
@@ -26,6 +26,69 @@ Open a session with `lightweight-dlp/` as the working directory and prompt:
 > Implement Phase N per docs/spec/phases/phase-N.md
 
 ## Log
+
+### Phase 7 — Playlists, multi-file delivery & polish (2026-12-13)
+
+**Acceptance**
+- [x] A 100-item playlist lists in < 5 s: **1.84–2.20 s** in the container (6 runs, one 6.6 s);
+      natively 2.2–2.9 s, with outliers from YouTube stalling its page (7.6 s, 9.8 s with yt-dlp's
+      own retry; the very first listing of the session took 29 s). The list is flat: yt-dlp reads
+      only the playlist, not its items.
+- [x] Folder delivery in Chromium: live in the built-in browser with `showDirectoryPicker`
+      replaced by an OPFS folder (the pane has no picker): items 13–15 of the list, 13 and 15 saved
+      (`013 - … .opus`, 3.6 + 3.1 MB), 14 failed. Server disk use in the container, sampled every
+      100 ms during 5-item runs: **22.9 / 24.4 MB** peak with 9–10 MB items. Offline: never more
+      than 2 item folders; with nobody fetching, the worker stops after 2 finished items.
+- [x] ZIP fallback: the built-in browser (no folder picker) took the fallback live — the browser's
+      download started at the click and the job was `delivered` when the ZIP ended. A live ZIP
+      fetched through the API (items 16–17, 10.2 MB, first bytes after 16 s) passed `zipfile`'s
+      `testzip()` and extracted with Windows' `tar`; stored entries, data descriptors. **Firefox
+      itself isn't installed** (as in Phase 3) — left to the owner.
+- [x] A failing item is reported and the others still download: live, item 14 of the list is a
+      private video (YouTube shows only its id) → "This video is private." and the run went on;
+      offline, a feed entry pointing at a missing file. If every item fails: `playlist_failed`.
+- [x] Every NFR budget re-measured (`docs/perf.md` → Phase 7): idle after a probe **74.8–75.2 MB**
+      (≤ 80), single job peak **155 MB**, playlist peak **296–299 MB** (≤ 300, after the fix
+      below), endpoint p95 ≤ 6.2 ms, cached probe ≤ 19 ms, first load **25.5 KB** (≤ 30).
+      NFR-U1–U4 rechecked: the primary flow is unchanged (paste + Download), one primary button per
+      state, native checkboxes/range, Lighthouse accessibility 100, 360 px checked.
+- [x] Lighthouse 13.8.0: performance **99–100**, accessibility **100**, best practices 100 on the
+      empty page (mobile and desktop), a ready video and a ready 100-item playlist.
+- [x] `uv run ruff check`, `uv run ruff format --check`, `uv run pytest` — 829 passed (+ 18
+      integration, 5 of them new).
+
+**Deviations from the spec** (written back into `01-architecture.md`, `02-api.md`, `03-ux.md`,
+`04-security.md`, `05-ops.md`, `phase-7.md`; ADR-0012 is new)
+- **Our own item loop instead of yt-dlp's playlist loop + `ignoreerrors`.** The worker runs each
+  selected item like a job from a link, in its own folder (`item-00003`), and reports per-item
+  states. Errors are per item by construction; every More option applies per item.
+- **"About one item" = the item downloading + at most one finished item** waiting for the browser;
+  the worker waits (polling the folders) before the next. Nobody fetching for `JOB_TTL_MIN` ends
+  the job with `expired`.
+- **Item delivery deletes on the last byte** (no confirmation request from the page); a folder
+  run creates a subfolder named after the playlist; the ZIP has no folders.
+- **Caps:** 1000 items listed and downloadable, mixes 50 (YouTube's run on for ~300); the response
+  has the first 200 items plus every duration. A mix is listed as `watch?v=<seed>&list=RD…`
+  (YouTube calls `/playlist?list=RD…` unviewable).
+- **Generic options:** `a:best:orig` (new, best original audio per item; no cover art guess: its
+  extension is known only once the item is extracted), the conversions, and heights 2160–360.
+  Sizes from per-row `kbps` × the selection's known durations.
+- **Deno memory (ADR-0012):** the first playlist run peaked at 444 MB because every item's
+  extraction runs Deno over YouTube's whole player (~370 MB). yt-dlp's preprocessed-player cache
+  (off upstream) is turned on and pruned to two players by the janitor: later solves 127 MB, ~3 s.
+  Plus `malloc_trim(0)` after extractions, a gc pass between items, and a socket healthcheck
+  (8 MB instead of 14). Probes got ~3 s faster as a side effect.
+- `playlist_unsupported` remains for `url` jobs with a playlist link (and a playlist item that is
+  itself a playlist, e.g. search results); new codes `playlist_failed`, `zip_busy`.
+- **Recent downloads** live in the page (`ldlp:recent`); `playlist.js` loads with the first
+  playlist and isn't part of the first load.
+
+**Notes for the next phase (VPS track, 8–9)**
+- On the VPS, measure Deno again: the first solve per player version (~370 MB) is the largest
+  moment; a probe at the same time as a playlist item could approach the 512 MB limit.
+- The ZIP stream holds a connection open for the whole playlist; Caddy must not buffer it
+  (`flush_interval -1`) or time it out. Item fetches and the ZIP need the session cookie.
+- Firefox's ZIP fallback and Thorium's real folder picker are still to be tried by hand.
 
 ### Phase 6 — Advanced options (full yt-dlp coverage) (2026-12-13)
 
