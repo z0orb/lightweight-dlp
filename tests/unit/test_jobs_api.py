@@ -251,4 +251,20 @@ def test_job_from_a_url(tmp_path):
         body = client.get(job["file_url"]).text
     # The worker gets the cleaned link and extracts it itself.
     assert body.endswith("|https://www.youtube.com/watch?v=FUyIG3jXTwg")
-    assert "('embed_meta', False)" in body
+    assert "embed_meta=False" in body
+
+
+def test_job_with_a_denied_flag_is_refused(tmp_path):
+    with make_client(tmp_path, fake_workers.record_spec) as client:
+        response = client.post(
+            "/api/jobs",
+            json={
+                "url": "https://youtu.be/FUyIG3jXTwg",
+                "option_id": "a:mp3:320",
+                "options": {"argv": ["--exec", "rm -rf /"]},
+            },
+        )
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert error["code"] == "invalid_option"
+    assert "--exec" in error["message"]

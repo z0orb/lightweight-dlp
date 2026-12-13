@@ -269,14 +269,34 @@ def test_estimated_total_is_used():
         ("MoveFiles", None),  # the key yt-dlp really reports
         ("MoveFilesAfterDownload", None),
         ("_Plan", None),
+        ("SponsorBlock", None),
+        ("SubtitlesConvertor", None),
+        ("_DropUnsplit", None),
     ],
 )
 def test_postprocessor_labels(key, label):
     report = Report()
     tracker = download._Tracker(report, {})
+    tracker.on_progress(
+        {"status": "finished", "downloaded_bytes": 1, "info_dict": {"format_id": "x"}}
+    )
     tracker.on_postprocess({"status": "started", "postprocessor": key})
     tracker.on_postprocess({"status": "finished", "postprocessor": key})
     assert report.of("stage") == ([("processing", label)] if label else [])
+
+
+def test_postprocessors_before_the_download_are_not_processing():
+    """SponsorBlock, MetadataParser and the like run before the download (when="after_filter",
+    "pre_process"): they must not move the job to "processing" while it still downloads."""
+    report = Report()
+    tracker = download._Tracker(report, {"ModifyChapters": "Removing non-music parts"})
+    tracker.on_postprocess({"status": "started", "postprocessor": "ModifyChapters"})
+    assert report.of("stage") == []
+    tracker.on_progress(
+        {"status": "finished", "downloaded_bytes": 1, "info_dict": {"format_id": "x"}}
+    )
+    tracker.on_postprocess({"status": "started", "postprocessor": "ModifyChapters"})
+    assert report.of("stage") == [("processing", "Removing non-music parts")]
 
 
 def test_download_label():
@@ -305,3 +325,71 @@ def test_log_lines_drop_the_absolute_form_of_a_relative_job_folder(tmp_path, mon
         f'[MoveFiles] Moving file "{relative / "a.opus"}" to "{relative.resolve() / "a.opus"}"'
     )
     assert lines == ['[MoveFiles] Moving file "a.opus" to "a.opus"']
+
+
+# --- several files: one ZIP (Phase 6) ----------------------------------------------------------
+
+
+def test_outputs_skip_probe_info_and_partial_files(tmp_path):
+    for name in ("info.json", "a.opus", "a.opus.part", "b.ytdl", "c.part-Frag3", "d.temp"):
+        (tmp_path / name).write_text("x")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "e.srt").write_text("x")
+    assert download.outputs(tmp_path) == [tmp_path / "a.opus", tmp_path / "sub" / "e.srt"]
+
+
+def test_pack_puts_every_file_into_one_zip(tmp_path):
+    import zipfile
+
+    from ldlp.ytdlp import params as job_params
+
+    (tmp_path / "info.json").write_text("{}")
+    (tmp_path / "01 - Intro.opus").write_bytes(b"one")
+    (tmp_path / "02 - Song.opus").write_bytes(b"two")
+    plan = job_params.DownloadPlan(params={}, labels={}, ext="zip", multi_file=True)
+    report = Report()
+    path = download._pack(
+        tmp_path, {"id": "x", "title": "Album"}, plan, report, download.CollectingLogger()
+    )
+    assert path == tmp_path / "Album.zip"
+    with zipfile.ZipFile(path) as archive:
+        assert archive.namelist() == ["01 - Intro.opus", "02 - Song.opus"]
+        assert archive.read("02 - Song.opus") == b"two"
+        assert all(i.compress_type == zipfile.ZIP_STORED for i in archive.infolist())
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["Album.zip", "info.json"]
+    assert report.of("stage") == [("processing", "Packing 2 files into a ZIP")]
+
+
+def test_pack_without_files_fails(tmp_path):
+    from ldlp.ytdlp import params as job_params
+
+    plan = job_params.DownloadPlan(params={}, labels={}, ext="zip", multi_file=True)
+    with pytest.raises(LdlpError):
+        download._pack(tmp_path, {"id": "x"}, plan, Report(), download.CollectingLogger())
+
+
+def test_drop_unsplit_only_with_chapters():
+    pp = download._DropUnsplitPP(None)
+    assert pp.run({"filepath": "a.opus", "chapters": [{"title": "x"}]})[0] == ["a.opus"]
+    assert pp.run({"filepath": "a.opus", "chapters": None})[0] == []
+
+
+def test_merge_params_keeps_server_extractor_args_and_lowest_size():
+    base = {"extractor_args": {"youtubepot-bgutilhttp": {"base_url": ["u"]}}, "max_filesize": 100}
+    plan = {"extractor_args": {"youtube": {"player_client": ["web"]}}, "max_filesize": 500}
+    merged = download.merge_params(base, plan)
+    assert merged["extractor_args"] == {
+        "youtubepot-bgutilhttp": {"base_url": ["u"]},
+        "youtube": {"player_client": ["web"]},
+    }
+    assert merged["max_filesize"] == 100
+    assert download.merge_params(base, {"max_filesize": 50})["max_filesize"] == 50
+
+
+def test_verbose_flag_forwards_debug_lines(tmp_path):
+    report = Report()
+    logger = download._ForwardingLogger(report, tmp_path, verbose=True)
+    logger.debug("[debug] yt-dlp version x")
+    quiet = download._ForwardingLogger(report, tmp_path)
+    quiet.debug("[debug] hidden")
+    assert report.of("log") == [("info", "[debug] yt-dlp version x")]

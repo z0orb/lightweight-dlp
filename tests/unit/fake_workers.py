@@ -48,8 +48,11 @@ def hang(spec, conn) -> None:
 
 def record_spec(spec, conn) -> None:
     """Writes what it received, so a test can check the spec that crossed the process boundary."""
+    from ldlp.ytdlp.params import JobOptions
+
     path = Path(spec.job_dir) / "spec.txt"
-    path.write_text(f"{spec.option_id}|{sorted(spec.options.items())}|{spec.url}")
+    options = JobOptions(**spec.options)  # the worker rebuilds them the same way
+    path.write_text(f"{spec.option_id}|{options!r}|{spec.url}")
     conn.send({"t": "done", "path": str(path), "size": path.stat().st_size})
     conn.close()
 
