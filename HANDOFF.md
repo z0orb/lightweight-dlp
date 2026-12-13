@@ -15,19 +15,94 @@ did, what it left open, and what the next session needs to know.
 
 | | |
 |---|---|
-| Last session | Session 4 — 2026-12-13 (Phase 3) |
-| Branch | `main`, clean, pushed to `origin` (`git@github.com:z0orb/lightweight-dlp.git`) with tag `v0.1.0`. Every session ends with a push (CLAUDE.md hard rule 6) |
+| Last session | Session 5 — 2026-12-13 (Phase 4) |
+| Branch | `main`, clean, pushed to `origin` (`git@github.com:z0orb/lightweight-dlp.git`) with tags `v0.1.0`, `v0.2.0`. Every session ends with a push (CLAUDE.md hard rule 6) |
 | Repository | <https://github.com/z0orb/lightweight-dlp> — public, MIT license |
-| Phases done | Phase 0, Phase 1, Phase 2, Phase 3 (`v0.1.0`) |
-| **Next** | **Phase 4 — Container & local deployment** → `docs/spec/phases/phase-4.md` (tag `v0.2.0` after it) |
-| How the tool runs | The full UI works on the dev server: `uv run python -m ldlp serve` → <http://127.0.0.1:8000> (paste a link, pick a format, Download). Daily use will be Docker Desktop at the same address from Phase 4 (ADR-0010) |
-| Dev environment | Windows 11, uv 0.13, Python 3.14.10 (uv-managed, outside AppData), Deno 2.9.9, ffmpeg 9.1 (both on PATH), yt-dlp 2026.12.06, Docker Desktop installed (not used yet), Thorium installed, Firefox not installed |
-| Open check | The real save dialog in Thorium (the built-in browser has no `showSaveFilePicker`; that path was tested with a stand-in). See Session 4 → Left open |
+| Phases done | Phase 0–4 (`v0.1.0` after 3, `v0.2.0` after 4) |
+| **Next** | **Phase 5 — YouTube resilience & yt-dlp maintenance** → `docs/spec/phases/phase-5.md` |
+| How the tool runs | **Daily use: Docker Desktop**, container `lightweight-dlp-ldlp-1` (compose project `lightweight-dlp`), at <http://127.0.0.1:8000>. Start/stop with Docker Desktop's buttons or `docker compose -f deploy/compose.yaml up -d` / `down`. It is running now. Dev server (`uv run python -m ldlp serve --reload`) uses the same port: stop the container first |
+| Dev environment | Windows 11, uv 0.13.13, Python 3.14.10 (uv-managed, outside AppData), Deno 2.9.9, ffmpeg 9.1 (both on PATH), yt-dlp 2026.12.06, Docker Desktop 29.10.1 (WSL2, cgroup v2), Thorium installed, Firefox not installed |
+| Open checks | (1) Thorium's real save dialog against the container. (2) Docker Desktop "Start when you sign in" is **off**: the owner turns it on, then the reboot check. See Session 5 → Left open |
 | Blockers | None |
 
 ---
 
 ## Sessions (newest first)
+
+### Session 5 — 2026-12-13 — Phase 4 (container & local deployment, `v0.2.0`)
+
+**Goal:** implement Phase 4 per `docs/spec/phases/phase-4.md`: run the tool in Docker Desktop at
+`127.0.0.1:8000` under VPS-like limits, and measure the budgets there.
+
+**What was done**
+1. **Built on `phase/4-container`**, merged with `--no-ff`, tagged `v0.2.0`:
+   - `deploy/Dockerfile`: multi-stage; Python 3.14.11 slim, uv 0.13.13, Deno 2.9.9, static
+     ffmpeg/ffprobe from FFmpeg-Builds `autobuild-2026-11-29-21-54` (SHA-256 pinned); uid 10001,
+     `HOME`/`DENO_DIR` in the volume, `PYTHONSAFEPATH=1`, urllib healthcheck; `CMD python -m ldlp
+     serve --loop uvloop --http httptools --no-access-log`. `.dockerignore` allow-list.
+   - `deploy/compose.yaml`: loopback port, `LDLP_AUTH=off`, `ldlp-data` volume, 512 MB / 1 CPU,
+     read-only, tmpfs `/tmp` (64 MB), no caps, no-new-privileges, `unless-stopped`, `init: true`.
+   - `__main__.py`: `<data>/pylib` first on `sys.path` before yt-dlp loads; `serve --loop/--http/
+     --no-access-log`, always 1 worker. 10 new tests (528 unit total).
+   - `scripts/measure_container.py` + `docs/perf.md`.
+2. **Verified in the container:** healthy; not reachable from the LAN; uid 10001, read-only root,
+   no capabilities; cancel 0.27–0.32 s with ffmpeg gone and nothing left in `docker top`; restart
+   after the app process dies; `docker stop` 3.9 s with a job and stream open; startup sweep
+   clears interrupted job folders; `pylib` reaches the forkserver; the full flow in the built-in
+   browser (download fallback).
+3. **Budgets** (3 runs): idle after one probe 68–69 MB (≤ 80), job peak 153–168 MB (≤ 300), cached
+   probe 4–11 ms, endpoint p95 ≤ 4.4 ms. Idle after the first job ~125 MB (forkserver + resource
+   tracker), accepted and noted in ADR-0002.
+4. **Specs updated:** `00-product.md` (memory = cgroup working set), `phase-4.md` (restart check),
+   `04-security.md`, `05-ops.md` (local mode, image, server command, measurement), ADR-0002,
+   README "Running locally".
+5. **CLAUDE.md hard rule 7** (the owner's request): stop processes left by earlier sessions without
+   asking.
+
+**Commits:** `f00f059` docs: stop leftover session processes without asking · `cf2bc73`
+build(deploy): add multi-stage dockerfile · `341b9e9` build(deploy): add local compose service with
+resource limits · `0bbb8b0` feat(core): load updated yt-dlp from the data folder first · `0920f05`
+perf: record container memory and latency measurements · `7fd70ef` docs(spec): record container
+details and memory method from phase 4 · `77dd98e` docs: describe running the tool in docker locally
+· `09db66c` docs: record phase 4 results · `2f01ba9` merge · tag `v0.2.0` · plus this handoff
+commit.
+
+**Decisions by the user**
+- Stop processes left over from earlier sessions (e.g. the old dev server on port 8000) without
+  asking; the owner often isn't watching the app. Now CLAUDE.md hard rule 7.
+
+**Gotchas found**
+- **`docker stats` and `memory.peak` count page cache.** ffmpeg + ffprobe are 180 MB each and Deno
+  99 MB; on a cold host cache they inflate both views. Use the working set (`anon + kernel +
+  shmem`). `memory.reclaim` is no shortcut: it swaps the app's own memory out too.
+- **`docker kill` doesn't trigger `restart: unless-stopped`** (it's a manual stop). Simulate a crash
+  by killing the server process inside: `docker exec lightweight-dlp-ldlp-1 python -c "…os.kill(pid,
+  9)"` (the image has no `ps` or `kill`; walk `/proc`).
+- **`python -m` puts the working directory on `sys.path`**; with `WORKDIR /data` the writable
+  volume was first. Fixed with `PYTHONSAFEPATH=1` + `WORKDIR /app`.
+- Forked workers keep the forkserver's command line, so find job processes by **session id**
+  (workers `setsid`), not by name.
+- Killing a `docker exec` client leaves its process running in the container (the sampler in
+  `measure_container.py` stops itself through a flag file).
+- FFmpeg-Builds keeps only month-end releases long-term; dated releases carry only master builds
+  for Linux.
+- Git Bash rewrites `/data/...` paths given to `docker exec`: prefix `MSYS_NO_PATHCONV=1`.
+- `docker image inspect .Size` on Docker Desktop's containerd store is disk usage (unpacked +
+  compressed: 967 MB); the layers add up to 699 MB.
+- The old dev server from Session 4 (PID 17124) was still holding port 8000; stopped it.
+
+**Left open**
+- **Thorium save dialog:** open <http://127.0.0.1:8000> in Thorium, paste a link, press Download;
+  the save dialog should appear at once, before the progress. Not checkable from here.
+- **Docker Desktop autostart:** Settings → General → "Start Docker Desktop when you sign in" is off.
+  Once the owner turns it on, check after a reboot that <http://127.0.0.1:8000> answers.
+- uvicorn prints a `CancelledError` traceback when shutdown times out with an open stream
+  (harmless, noisy).
+- Not done: nothing else in Phase 4's scope.
+
+**Next session:** open a session in `C:\Projects\Lightweight-dlp\lightweight-dlp` and prompt
+*"Implement Phase 5 per docs/spec/phases/phase-5.md"*. Read the Phase 4 notes in `docs/progress.md`
+first (updater restart via the restart policy, idle memory after a job, cold probe time).
 
 ### Session 4 — 2026-12-13 — Phase 3 (primary-flow UI, `v0.1.0`)
 
