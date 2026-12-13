@@ -70,6 +70,7 @@ class JobManager:
         self._background: set[asyncio.Task] = set()
         self._janitor_task: asyncio.Task | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
+        self.accepting = True  # False while the server waits to restart after a yt-dlp update
 
     # --- lifecycle -----------------------------------------------------------------------------
 
@@ -105,6 +106,11 @@ class JobManager:
     def get(self, job_id: str) -> Job | None:
         return self.jobs.get(job_id)
 
+    @property
+    def busy(self) -> bool:
+        """Whether a job is running or waiting (a restart waits for this to become false)."""
+        return bool(self._running or self._waiting)
+
     async def create(
         self,
         *,
@@ -114,6 +120,8 @@ class JobManager:
         url: str | None = None,
     ) -> Job:
         """Validate a job request, prepare its folder and queue it. Raises :class:`LdlpError`."""
+        if not self.accepting:
+            raise LdlpError("restarting")
         option = parse_option(option_id)
         job_options = JobOptions.from_json(options)
         info = None

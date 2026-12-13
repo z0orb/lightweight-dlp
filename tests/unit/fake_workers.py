@@ -52,3 +52,11 @@ def record_spec(spec, conn) -> None:
     path.write_text(f"{spec.option_id}|{sorted(spec.options.items())}|{spec.url}")
     conn.send({"t": "done", "path": str(path), "size": path.stat().st_size})
     conn.close()
+
+
+def record_proxy(spec, conn) -> None:
+    """Writes the proxy from the settings the worker was given (Phase 5)."""
+    path = Path(spec.job_dir) / "proxy.txt"
+    path.write_text(str(spec.settings.proxy))
+    conn.send({"t": "done", "path": str(path), "size": path.stat().st_size})
+    conn.close()

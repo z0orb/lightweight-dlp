@@ -27,7 +27,7 @@ def error_response(error: LdlpError) -> JSONResponse:
     return JSONResponse({"error": error.to_dict()}, status_code=error.status, headers=headers)
 
 
-async def _json_body(request: Request) -> dict:
+async def json_body(request: Request) -> dict:
     length = request.headers.get("content-length")
     if length is not None and (not length.isdigit() or int(length) > MAX_BODY):
         raise LdlpError("bad_request", "request body too large")
@@ -47,7 +47,7 @@ async def probe(request: Request) -> JSONResponse:
     """``POST /api/probe`` — clean the link, extract (or reuse) its info, return the options."""
     service: ProbeService = request.app.state.probe
     try:
-        body = await _json_body(request)
+        body = await json_body(request)
         lang = body.get("lang")
         if lang is not None and not (isinstance(lang, str) and _LANG.fullmatch(lang)):
             raise LdlpError("bad_request", "lang must be a language code")
@@ -87,7 +87,7 @@ async def create_job(request: Request) -> JSONResponse:
     """``POST /api/jobs`` — validate, prepare the job folder and queue the download."""
     manager: JobManager = request.app.state.jobs
     try:
-        body = await _json_body(request)
+        body = await json_body(request)
         probe_id, url = body.get("probe_id"), body.get("url")
         if (probe_id is None) == (url is None):
             raise LdlpError("bad_request", "send either probe_id or url")
