@@ -107,7 +107,11 @@ Denied options are shown disabled in the catalog with the reason.
 
 ### Files and storage
 - Job IDs are 128-bit random (`secrets.token_urlsafe(16)`); the file endpoint only serves the path
-  the job recorded, never a user-supplied path.
+  the job recorded, never a user-supplied path. The playlist endpoints (Phase 7) do the same: an
+  item's file is the path its worker reported once it was checked to lie inside the job folder, the
+  item number is an integer route parameter, and the ZIP holds only those files, under their own
+  names (no folders). A playlist job's disk use is bounded by the worker waiting for room (about one
+  item); the free-disk check runs before each item too.
 - Cookies file stored at `/data/secrets/cookies.txt` with mode `0600` in a `0700` folder, never
   returned to the browser; the API shows only a count, whether it has YouTube cookies and when it
   was uploaded (Phase 5). An upload is checked and loaded with yt-dlp's cookie jar as

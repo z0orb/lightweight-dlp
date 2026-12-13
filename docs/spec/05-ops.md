@@ -118,7 +118,9 @@ Internet ──443──▶ edge Caddy (shared by all the user's tools, automati
 
 `mem_limit: 512m`, `cpus: 1.0`, `read_only: true`, `tmpfs: /tmp` (64 MB; it counts as memory),
 `restart: unless-stopped`, `init: true` (reaps orphaned ffmpeg/Deno children), non-root user 10001,
-`cap_drop: [ALL]`, `no-new-privileges`. Healthcheck: `GET /healthz` with Python's urllib every 30 s.
+`cap_drop: [ALL]`, `no-new-privileges`. Healthcheck: `GET /healthz` every 30 s, sent over a bare
+socket by `python -I -S` (8 MB; urllib needed 14 MB, and the check counts inside the memory limit,
+Phase 7).
 Local mode uses the same limits as the VPS, so the performance budgets are meaningful before the VPS
 exists.
 
@@ -177,3 +179,10 @@ JSON; results and their interpretation go into `docs/perf.md`.
 - Job peak: working set sampled every 100 ms inside the container during one job; `memory.peak` is
   reset by restarting the container.
 - Probe latency (cold/cached), job start and end times; Lighthouse scores (Phase 7).
+- Playlists (Phase 7): `--playlist URL --items 12-16` lists the playlist and downloads the items
+  the way the page's folder delivery does, sampling the working set and `du -sb /data/jobs` every
+  100 ms. Lighthouse: `npx lighthouse@13 http://127.0.0.1:8000/` with a Chromium (`CHROME_PATH`),
+  mobile and `--preset=desktop`, also with `?url=` of a video and of a playlist (the ready views).
+- Deno's own peak: YouTube's challenge solver is the largest process while a probe or a playlist
+  item extracts; with the cached preprocessed player (ADR-0012) it is ~127 MB, the first solve for
+  a new player version ~370 MB.
