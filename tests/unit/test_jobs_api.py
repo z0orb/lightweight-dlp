@@ -7,7 +7,7 @@ import fake_workers
 import pytest
 from starlette.testclient import TestClient
 
-from conftest import load_fixture
+from conftest import load_fixture, local_client
 from ldlp.app import create_app
 from ldlp.config import Settings
 from ldlp.jobs.manager import JobManager
@@ -20,7 +20,7 @@ def make_client(tmp_path, target=fake_workers.succeed, **overrides) -> TestClien
     settings = Settings(data_dir=tmp_path, **({"min_free_disk": 0} | overrides))
     probe = ProbeService(settings, extractor=lambda url: (load_fixture("youtube_music"), []))
     manager = JobManager(settings, probe, worker_target=target)
-    return TestClient(create_app(settings, probe, manager))
+    return local_client(create_app(settings, probe, manager))
 
 
 def probe_id(client: TestClient) -> str:
@@ -97,7 +97,8 @@ def test_create_job_rejects_bad_requests(tmp_path, body, status, code):
 
 def test_create_job_needs_a_json_object(tmp_path):
     with make_client(tmp_path) as client:
-        assert client.post("/api/jobs", content=b"x").status_code == 400
+        json_type = {"Content-Type": "application/json"}
+        assert client.post("/api/jobs", content=b"x", headers=json_type).status_code == 400
         assert client.post("/api/jobs", json=[1]).status_code == 400
 
 

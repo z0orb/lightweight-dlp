@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from starlette.applications import Starlette
+from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse
 from starlette.routing import Route
@@ -12,6 +13,7 @@ from starlette.routing import Route
 from ldlp.config import Settings
 from ldlp.jobs.manager import JobManager
 from ldlp.web import api
+from ldlp.web.security import LocalSafety
 from ldlp.ytdlp.probe import ProbeService
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -54,6 +56,7 @@ def create_app(
             Route("/api/jobs/{job_id}/events", api.job_events, methods=["GET"]),
             Route("/api/jobs/{job_id}/file", api.job_file, methods=["GET"]),
         ],
+        middleware=[Middleware(LocalSafety, allowed_hosts=settings.allowed_hosts)],
         lifespan=lifespan,
     )
     app.state.settings = settings
