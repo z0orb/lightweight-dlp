@@ -34,6 +34,81 @@ the budgets are checked against the working set (spec updated in Phase 4).
 Don't use `memory.reclaim` to strip the page cache: it pushes the app's own memory into swap too
 (anon fell from 65 MB to 0.3 MB in a test), so the result is meaningless.
 
+## Phase 7 — playlists and the final check (2026-12-13)
+
+Two runs of `measure_container.py --playlist <100-item list> --items …` on the final Phase 7 image
+(yt-dlp 2026.12.12 from `/data/pylib`, 512 MB / 1 CPU), each with a 5-item playlist as MP3 320
+fetched item by item like the page's folder delivery.
+
+| Measure | Value | Budget |
+|---|---|---|
+| **Idle after one probe, working set** (NFR-P1) | **74.8 / 75.2 MB** (`docker stats` ~72 MiB); after five probes 60.6 MB | ≤ 80 MB ✅ |
+| **Job peak, working set** (`a:mp3:320`, NFR-P2) | **154.6 / 155.1 MB**, no OOM kill | ≤ 300 MB ✅ |
+| **Playlist job peak** (5 items, MP3 320) | **296.3 / 299.4 MB**, no OOM kill | ≤ 300 MB ✅ (thin, see below) |
+| Playlist: server disk use, peak of `du /data/jobs` | **22.9 / 24.4 MB**; largest item 9.2 / 10.1 MB, all items 40.6 MB | ≈ one item ✅ |
+| **Listing the 100-item playlist** | **1.84 / 2.20 s** (four more runs: 1.89–1.96 s and one 6.6 s) | < 5 s ✅ |
+| Playlist: 5 items, list → all delivered | 100–101 s (~20 s per item: extraction ~3 s, download, MP3 conversion) | — |
+| Idle after the job / after the playlist | 119–122 MB / 124–128 MB (forkserver + resource tracker) | — |
+| Cold probe (first / another video) | **3.0–3.1 s / 2.8–2.9 s** (Phase 6: 6.0 / 5.2 s) | — |
+| Cached probe | 5.9–18.8 ms | < 50 ms ✅ |
+| First page load (`scripts/check_budget.py`) | **25.5 KB** (`playlist.js` 5.0 KB gz loads with the first playlist) | ≤ 30 KB ✅ |
+
+Endpoints that don't call yt-dlp (NFR-P4), 300 sequential requests each from the host:
+
+| Endpoint | p50 / p95 |
+|---|---|
+| `GET /healthz` | 2.9 / 4.2 ms |
+| `GET /` (index) | 3.0 / 4.2 ms |
+| `GET /assets/<version>/js/main.js` (gzip) | 3.8 / 6.2 ms |
+| `GET /api/jobs/<unknown>` (404) | 3.7 / 6.2 ms |
+| `POST /api/probe` with an invalid link (400) | 3.7 / 5.5 ms |
+| `POST /api/probe`, cached 100-item playlist (15 KB) | 4.0 / 5.4 ms |
+| `POST /api/probe`, cached video | 3.9 / 6.1 ms |
+
+All < 20 ms ✅.
+
+**Lighthouse 13.8.0** (Thorium 158, headless; mobile preset with its CPU and network throttling
+unless noted):
+
+| Page | Performance | Accessibility | Best practices | LCP / TBT / CLS |
+|---|---|---|---|---|
+| Empty page | 100 | 100 | 100 | 0.8 s / 80 ms / 0 |
+| Empty page, desktop preset | 100 | 100 | 100 | 0.2 s / 0 ms / 0 |
+| A video, ready (`?url=`) | 100 | 100 | 100 | 1.4 s / 50 ms / 0.013 |
+| A 100-item playlist, ready (`?url=`) | 99 | 100 | 100 | 1.6 s / 70 ms / 0.058 |
+| The playlist, desktop preset | 99 | 100 | 100 | 0.4 s / 0 ms / 0.063 |
+
+All ≥ 95 ✅.
+
+### What the playlist measurement found: Deno's memory
+
+The first playlist run peaked at **443.6 MB** of the 512 MB limit (and `memory.peak` hit 512). The
+largest process was Deno at **320–360 MB**: every playlist item is extracted inside the job, and
+each extraction solves YouTube's JavaScript challenge by preprocessing its whole player (~2.5 MB
+of JavaScript) in Deno. Probes do the same; a single-video job doesn't (it reuses the probe's
+info), which is why earlier phases never saw it — they measured memory after a probe, not during.
+
+Deno's peak RSS per solve, in the container:
+
+| Setting | Deno peak | Solve |
+|---|---|---|
+| As shipped (player preprocessed every time) | 362–378 MB | 6–8 s |
+| `DENO_V8_FLAGS=--optimize-for-size` | ~276 MB | ~7.5 s |
+| `--max-old-space-size=200` / `160` | 359 / 277 MB | ~7 s |
+| `--max-old-space-size=128` or lower | — | **fails** |
+| Preprocessed player cached (ADR-0012), later solves | **127 MB** | **~3 s** |
+
+With the cache (and `malloc_trim` after each extraction, a gc pass between items, and a lighter
+healthcheck): 443.6 → 311.7 → **296–299 MB**. The first solve after YouTube ships a new player
+version (every few days) still costs ~370 MB once; a playlist item that happens to hit it, or a
+probe running at the same moment as an item, can pass 300 MB — the 512 MB limit still holds, and an
+OOM kill would hit Deno (the solve fails, the server stays up, NFR-R1).
+
+The idle figure rose from 65–68 MB to ~75 MB after the *first* probe in a process (the solver's
+cached player is a 4.9 MB JSON read in the server; `malloc_trim` gives most of it back, and after a
+few probes the server settles at ~61 MB). A fixed `MALLOC_MMAP_THRESHOLD_=131072` did as well
+(61–65 MB) at the same CPU cost per probe (1.3–1.4 s), but isn't needed.
+
 ## Phase 6 — advanced options (2026-12-13)
 
 Two runs of `measure_container.py`, same setup as Phase 5 (yt-dlp 2026.12.12 from `/data/pylib`),
