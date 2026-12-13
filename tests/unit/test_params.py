@@ -376,14 +376,29 @@ def test_more_options_reject_bad_values(raw, code):
     assert caught.value.code == code
 
 
-def test_trim_sets_download_ranges():
+def test_trim_cuts_the_downloaded_file():
     plan = plan_for("a:orig:251", trim_start=30.0, trim_end=95.5)
-    ranges = plan.params["download_ranges"]
-    assert ranges.ranges == [[30.0, 95.5]]
-    assert list(ranges(MUSIC, None)) == [{"start_time": 30.0, "end_time": 95.5}]
-    open_end = plan_for("a:orig:251", trim_start=30.0).params["download_ranges"]
-    assert list(open_end(MUSIC, None)) == [{"start_time": 30.0, "end_time": float("inf")}]
-    assert "download_ranges" not in plan_for("a:orig:251").params
+    assert "download_ranges" not in plan.params  # a whole download, cut exactly afterwards
+    modify = pp(plan, "ModifyChapters")
+    assert modify["remove_ranges"] == [(0.0, 30.0), (95.5, float("inf"))]
+    assert modify["remove_sponsor_segments"] == set()
+    assert plan.labels["ModifyChapters"] == "Trimming"
+    assert pp(plan_for("a:orig:251", trim_start=30.0), "ModifyChapters")["remove_ranges"] == [
+        (0.0, 30.0)
+    ]
+    assert pp(plan_for("a:orig:251", trim_end=10.0), "ModifyChapters")["remove_ranges"] == [
+        (10.0, float("inf"))
+    ]
+    assert "ModifyChapters" not in pp_keys(plan_for("a:orig:251"))
+
+
+def test_trim_and_sponsorblock_share_one_cut():
+    plan = plan_for("a:mp3:320", trim_end=60.0, sponsorblock=("sponsor",))
+    assert pp_keys(plan).count("ModifyChapters") == 1
+    modify = pp(plan, "ModifyChapters")
+    assert modify["remove_ranges"] == [(60.0, float("inf"))]
+    assert modify["remove_sponsor_segments"] == {"sponsor"}
+    assert plan.labels["ModifyChapters"] == "Trimming and removing non-music parts"
 
 
 def test_sponsorblock_adds_both_postprocessors_in_order():
@@ -522,3 +537,26 @@ def test_user_flags_that_keep_files_make_a_zip():
     assert plan.multi_file
     assert plan.ext == "zip"
     assert not plan.drop_unsplit
+
+
+def test_page_cut_and_flag_cut_combine():
+    plan = user_plan(
+        "a:mp3:320",
+        ["--sponsorblock-remove", "intro", "--remove-chapters", "Ad", "--force-keyframes-at-cuts"],
+        trim_end=60.0,
+        sponsorblock=("sponsor",),
+    )
+    assert pp_keys(plan).count("ModifyChapters") == 1
+    assert pp_keys(plan).count("SponsorBlock") == 1
+    cut = pp(plan, "ModifyChapters")
+    assert cut["remove_sponsor_segments"] == {"sponsor", "intro"}
+    assert [p.pattern for p in cut["remove_chapters_patterns"]] == ["Ad"]
+    assert cut["remove_ranges"] == [(60.0, float("inf"))]
+    assert cut["force_keyframes"] is True
+    assert pp(plan, "SponsorBlock")["categories"] == {"sponsor", "intro"}
+
+
+def test_download_sections_replace_the_trim():
+    plan = user_plan("a:mp3:320", ["--download-sections", "*0:10-0:20"], trim_start=5.0)
+    assert pp(plan, "ModifyChapters")["remove_ranges"] == []
+    assert plan.params["download_ranges"].ranges == [[10, 20]]

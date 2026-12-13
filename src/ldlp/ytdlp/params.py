@@ -17,7 +17,6 @@ from typing import Any, Literal
 from yt_dlp import YoutubeDL
 from yt_dlp.postprocessor.ffmpeg import FFmpegExtractAudioPP
 from yt_dlp.postprocessor.sponsorblock import SponsorBlockPP
-from yt_dlp.utils import download_range_func
 
 from ldlp.ytdlp.errors import LdlpError
 from ldlp.ytdlp.formats import (
@@ -466,31 +465,41 @@ def _more_options(
     postprocessors: list[dict[str, Any]],
     labels: dict[str, str],
 ) -> None:
-    """The curated "More options" (``03-ux.md``), as yt-dlp's CLI would set them."""
-    if options.trim_start is not None or options.trim_end is not None:
-        end = math.inf if options.trim_end is None else options.trim_end
-        params["download_ranges"] = download_range_func([], [[options.trim_start or 0, end]])
+    """The curated "More options" (``03-ux.md``), as yt-dlp's CLI would set them.
+
+    Trim and SponsorBlock both cut the downloaded file with yt-dlp's ModifyChapters (stream copy,
+    so no re-encode): exact to the audio frame, while video cuts land on the nearest keyframe.
+    (``--download-sections`` would fetch less, but ffmpeg's copy from the remote stream starts at
+    the stream's previous seek point, up to ~10 s early; it stays available as a flag.)
+    """
+    ranges = _trim_ranges(options)
     if options.sponsorblock:
-        categories = set(options.sponsorblock)
         postprocessors.append(
             {
                 "key": "SponsorBlock",
-                "categories": categories,
+                "categories": set(options.sponsorblock),
                 "api": SPONSORBLOCK_API,
                 "when": "after_filter",
             }
         )
+    if ranges or options.sponsorblock:
         postprocessors.append(
             {
                 "key": "ModifyChapters",
                 "remove_chapters_patterns": [],
-                "remove_sponsor_segments": categories,
-                "remove_ranges": [],
+                "remove_sponsor_segments": set(options.sponsorblock),
+                "remove_ranges": ranges,
                 "sponsorblock_chapter_title": "[SponsorBlock]: %(category_names)l",
                 "force_keyframes": False,
             }
         )
-        labels["ModifyChapters"] = "Removing non-music parts"
+        labels["ModifyChapters"] = (
+            "Trimming and removing non-music parts"
+            if ranges and options.sponsorblock
+            else "Trimming"
+            if ranges
+            else "Removing non-music parts"
+        )
     if options.subs_mode:
         params["writesubtitles"] = True
         params["writeautomaticsub"] = True  # YouTube's own captions when nobody uploaded any
@@ -506,6 +515,16 @@ def _more_options(
         postprocessors.append({"key": "FFmpegSplitChapters", "force_keyframes": False})
 
 
+def _trim_ranges(options: JobOptions) -> list[tuple[float, float]]:
+    """What a trim removes: the part before the start and the part after the end."""
+    ranges = []
+    if options.trim_start:
+        ranges.append((0.0, options.trim_start))
+    if options.trim_end is not None:
+        ranges.append((options.trim_end, math.inf))
+    return ranges
+
+
 def _merge_user(
     params: dict[str, Any],
     postprocessors: list[dict[str, Any]],
@@ -515,7 +534,8 @@ def _merge_user(
     """Merge the user's flags into the plan.
 
     The server's own keys are never taken. The format chosen on the page wins over format flags
-    unless ``override_format``. A postprocessor the page already adds is kept as the page set it.
+    unless ``override_format``. A postprocessor the page already adds is kept as the page set it,
+    except the cut (ModifyChapters, SponsorBlock), whose removals are combined.
     """
     extra = {key: value for key, value in user.params.items() if key not in SERVER_KEYS}
     user_pps = list(user.postprocessors)
@@ -529,9 +549,29 @@ def _merge_user(
     templates = extra.pop("outtmpl", None)
     if templates:
         params["outtmpl"] = {**params["outtmpl"], **templates}
+    cut = next((pp for pp in postprocessors if pp["key"] == "ModifyChapters"), None)
+    if cut is not None:
+        if "download_ranges" in extra:
+            cut["remove_ranges"] = []  # --download-sections replaces the page's Trim
+        if extra.get("force_keyframes_at_cuts"):
+            cut["force_keyframes"] = True
     params.update(extra)
-    have = {pp["key"] for pp in postprocessors}
-    postprocessors.extend(pp for pp in user_pps if pp.get("key") not in have)
+    for pp in user_pps:
+        mine = next((p for p in postprocessors if p["key"] == pp.get("key")), None)
+        if mine is None:
+            postprocessors.append(pp)
+        elif mine["key"] == "ModifyChapters":  # the page's cut and the flags' cut become one
+            mine["remove_chapters_patterns"] = [
+                *mine["remove_chapters_patterns"],
+                *(pp.get("remove_chapters_patterns") or []),
+            ]
+            mine["remove_sponsor_segments"] = set(mine["remove_sponsor_segments"]) | set(
+                pp.get("remove_sponsor_segments") or ()
+            )
+            mine["remove_ranges"] = [*mine["remove_ranges"], *(pp.get("remove_ranges") or [])]
+            mine["force_keyframes"] = mine["force_keyframes"] or bool(pp.get("force_keyframes"))
+        elif mine["key"] == "SponsorBlock":
+            mine["categories"] = set(mine["categories"]) | set(pp.get("categories") or ())
 
 
 def _pp_rank(pp: dict[str, Any]) -> int:
