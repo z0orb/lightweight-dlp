@@ -83,9 +83,10 @@ def test_serve_container_flags():
     assert (args.loop, args.http, args.no_access_log) == ("uvloop", "httptools", True)
 
 
-def test_serve_passes_the_flags_to_uvicorn(monkeypatch):
+def test_serve_passes_the_flags_to_uvicorn(monkeypatch, tmp_path):
     import uvicorn
 
+    monkeypatch.setenv("LDLP_DATA_DIR", str(tmp_path))
     seen: dict = {}
     monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: seen.update(kwargs, app=app))
     monkeypatch.setattr(entry, "use_pylib", lambda path: False)
@@ -99,3 +100,49 @@ def test_serve_passes_the_flags_to_uvicorn(monkeypatch):
     assert (seen["loop"], seen["http"], seen["access_log"]) == ("asyncio", "h11", False)
     assert seen["timeout_graceful_shutdown"] == entry.SHUTDOWN_GRACE_S
     assert seen["log_config"]["loggers"]["ldlp"]["level"] == "INFO"
+
+
+def test_serve_exits_with_3_after_an_update(monkeypatch, tmp_path):
+    import uvicorn
+
+    from ldlp import restart
+
+    monkeypatch.setenv("LDLP_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: restart.request(send_signal=False))
+    try:
+        assert entry.main(["serve"]) == restart.EXIT_RESTART == 3
+    finally:
+        restart.reset_for_tests()
+
+
+def test_main_applies_a_staged_update_first(monkeypatch, tmp_path):
+    import uvicorn
+
+    from ldlp import pylib
+
+    staged = pylib.next_dir(tmp_path) / "yt_dlp"
+    staged.mkdir(parents=True)
+    pylib.mark_complete(tmp_path)
+    monkeypatch.setenv("LDLP_DATA_DIR", str(tmp_path))
+    added: list = []
+    monkeypatch.setattr(entry, "use_pylib", added.append)
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: None)
+    entry.main(["serve"])
+    assert (tmp_path / "pylib" / "yt_dlp").is_dir()
+    assert added == [(tmp_path / "pylib").resolve()]
+
+
+def test_plugin_dir_only_with_a_pot_provider(tmp_path):
+    assert entry.plugin_dir({}) is None
+    assert entry.plugin_dir({"LDLP_POT_PROVIDER_URL": "http://pot:4416"}) == entry.POT_PLUGIN_DIR
+    env = {"LDLP_POT_PROVIDER_URL": "http://pot:4416", "LDLP_POT_PLUGIN_DIR": str(tmp_path)}
+    assert entry.plugin_dir(env) == tmp_path
+
+
+def test_use_plugins_appends_the_folder(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "path", ["a"])
+    assert entry.use_plugins(None) is False
+    assert entry.use_plugins(tmp_path / "missing") is False
+    assert entry.use_plugins(tmp_path) is True
+    assert entry.use_plugins(tmp_path) is True
+    assert sys.path == ["a", str(tmp_path)]

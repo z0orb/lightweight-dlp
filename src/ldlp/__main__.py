@@ -2,6 +2,7 @@
 
 Nothing here imports yt-dlp at module level: :func:`use_pylib` must run first, so that a yt-dlp
 installed into ``<data>/pylib`` by the in-app updater (Phase 5) wins over the one in the image.
+A staged update or reset is carried out just before that (``ldlp.pylib``).
 """
 
 import argparse
@@ -11,17 +12,46 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 
-from ldlp import __version__
+from ldlp import __version__, pylib, restart
 from ldlp.config import Settings
 
 SHUTDOWN_GRACE_S = 3
+# The bgutil PO-token provider's yt-dlp plugin, installed in the image outside the venv (Phase 5):
+# put on sys.path only when LDLP_POT_PROVIDER_URL is set, so it costs nothing when unused.
+POT_PLUGIN_DIR = Path("/app/yt-dlp-plugins")
+
+
+def data_dir(environ: Mapping[str, str] | None = None) -> Path:
+    """``LDLP_DATA_DIR``, read straight from the environment (no full settings parse)."""
+    env = os.environ if environ is None else environ
+    return Path(env.get("LDLP_DATA_DIR") or Settings().data_dir).resolve()
 
 
 def pylib_dir(environ: Mapping[str, str] | None = None) -> Path:
-    """``<LDLP_DATA_DIR>/pylib``, read straight from the environment (no full settings parse)."""
+    """``<LDLP_DATA_DIR>/pylib``."""
+    return pylib.live_dir(data_dir(environ))
+
+
+def apply_pending_pylib(environ: Mapping[str, str] | None = None) -> str | None:
+    """Swap in a staged yt-dlp update, or remove ``pylib`` after a reset (before any import)."""
+    try:
+        done = pylib.apply_pending(data_dir(environ))
+    except OSError as exc:
+        print(f"ldlp: couldn't apply the staged yt-dlp change: {exc}", file=sys.stderr)
+        return None
+    if done == "update":
+        print("ldlp: using the updated yt-dlp from the data folder", file=sys.stderr)
+    elif done == "reset":
+        print("ldlp: reset to the bundled yt-dlp", file=sys.stderr)
+    return done
+
+
+def plugin_dir(environ: Mapping[str, str] | None = None) -> Path | None:
+    """The PO-token plugin folder when ``LDLP_POT_PROVIDER_URL`` is set, else ``None``."""
     env = os.environ if environ is None else environ
-    data_dir = Path(env.get("LDLP_DATA_DIR") or Settings().data_dir)
-    return (data_dir / "pylib").resolve()
+    if not env.get("LDLP_POT_PROVIDER_URL"):
+        return None
+    return Path(env.get("LDLP_POT_PLUGIN_DIR") or POT_PLUGIN_DIR)
 
 
 def use_pylib(path: Path) -> bool:
@@ -36,6 +66,16 @@ def use_pylib(path: Path) -> bool:
     if entry in sys.path:
         sys.path.remove(entry)
     sys.path.insert(0, entry)
+    return True
+
+
+def use_plugins(path: Path | None) -> bool:
+    """Append a yt-dlp plugin folder (``yt_dlp_plugins`` namespace) to ``sys.path``."""
+    if path is None or not path.is_dir():
+        return False
+    entry = str(path)
+    if entry not in sys.path:
+        sys.path.append(entry)
     return True
 
 
@@ -65,7 +105,8 @@ def _serve(args: argparse.Namespace) -> int:
         reload_dirs=[str(Path(__file__).parent)] if args.reload else None,
         reload_includes=["*.py", "*.html", "*.css", "*.js", "*.svg"] if args.reload else None,
     )
-    return 0
+    # 3 after a yt-dlp update or reset: Docker's restart policy starts the new version (Phase 5).
+    return restart.exit_code()
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -89,7 +130,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    apply_pending_pylib()
     use_pylib(pylib_dir())
+    use_plugins(plugin_dir())
     args = build_parser().parse_args(argv)
     return args.handler(args)
 
