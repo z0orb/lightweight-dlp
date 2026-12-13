@@ -111,7 +111,10 @@ class _ForwardingLogger(CollectingLogger):
     def __init__(self, report: Reporter, job_dir: Path) -> None:
         super().__init__()
         self._report = report
-        self._prefixes = sorted({str(job_dir) + "\\", str(job_dir) + "/"}, key=len, reverse=True)
+        folders = {str(job_dir), str(job_dir.resolve())}  # yt-dlp logs both forms
+        self._prefixes = sorted(
+            {folder + sep for folder in folders for sep in ("\\", "/")}, key=len, reverse=True
+        )
 
     def _send(self, level: str, msg: str) -> None:
         text = str(msg)
