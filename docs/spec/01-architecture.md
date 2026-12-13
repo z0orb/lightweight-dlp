@@ -108,12 +108,18 @@ jobs/
   janitor.py       cleanup loop, disk guard
 web/
   api.py           JSON endpoints
-  pages.py         index/login pages (asset hash injection)
+  pages.py         index/login pages: assets read, hashed and gzipped once at startup, served
+                   under /assets/<version>/ (one hash over the whole set, so the ES modules'
+                   relative imports stay in one version); the icon sprite is inlined into the page
   sse.py           SSE response helper
   delivery.py      file response that reports "delivered" after the last byte
   auth.py          login, session cookie (Phase 8)
-  security.py      headers, origin check, SSRF guard, limits (Phase 8)
-static/            index.html, login.html, app.css, js/*.js, icons.svg
+  security.py      local safety baseline (Phase 3: Host allow-list, Origin check, JSON-only API
+                   POSTs, as a plain ASGI middleware so streams pass untouched); headers, SSRF
+                   guard, limits (Phase 8)
+static/            index.html, login.html, app.css, favicon.svg, icons.svg (sprite),
+                   js/main.js (boot, input, flow), state.js (state machine, preferences),
+                   api.js (fetch, EventSource), ui.js (rendering), save.js (save dialog, fallback)
 ```
 
 ## Format option IDs
@@ -186,7 +192,7 @@ playlist result comes back cheaply (Phase 1 rejects it; Phase 7 lists it).
 | `LDLP_PROXY` | — | Proxy for yt-dlp (also settable in Settings) |
 | `LDLP_POT_PROVIDER_URL` | — | bgutil PO-token provider base URL (Phase 5) |
 | `LDLP_SSRF_GUARD` | `true` | Block private/loopback/link-local targets (Phase 8) |
-| `LDLP_LOG_LEVEL` | `info` | Logging level |
+| `LDLP_LOG_LEVEL` | `info` | Logging level, for uvicorn and the app's own `ldlp.*` loggers |
 
 ## Dependencies
 

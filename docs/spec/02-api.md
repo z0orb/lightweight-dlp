@@ -7,8 +7,13 @@ Status: **Accepted** (2026-12-12). Same-origin JSON API used only by the bundled
 - Request and response bodies are JSON (`Content-Type: application/json`), UTF-8.
 - After Phase 8 every endpoint except `/healthz`, `/login` and login assets requires a valid session;
   unauthenticated API calls get `401`.
-- Requests that change state (`POST`, `PUT`, `DELETE`) must carry an `Origin` (or `Referer`) matching
-  the host (Phase 8).
+- Every request needs an allowed `Host` (`127.0.0.1`, `localhost`, `LDLP_ALLOWED_HOSTS`), else
+  `400 bad_host`. Requests that change state (`POST`, `PUT`, `PATCH`, `DELETE`) must carry an
+  `Origin` (fallback `Referer`) whose host and port equal the `Host` header, else
+  `403 forbidden_origin`; a request with neither is refused too. API `POST`s need
+  `Content-Type: application/json` (parameters such as `charset` are fine), else
+  `415 unsupported_media_type`. Preflight (`OPTIONS`) requests are never answered (`405`).
+  Phase 3, `web/security.py`; see `04-security.md` → Local mode.
 - Errors always use this shape, with an HTTP status of 4xx/5xx:
 
 ```json
@@ -189,6 +194,9 @@ deleted after delivery).
 | Code | HTTP | Message (shown to the user) | Hint |
 |---|---|---|---|
 | `bad_request` | 400 | The request was malformed. | Reload the page and try again. |
+| `bad_host` | 400 | This address isn't allowed. | Open the tool at http://127.0.0.1:8000, or add the name to LDLP_ALLOWED_HOSTS. |
+| `forbidden_origin` | 403 | This request came from another website. | Use the tool from its own page. |
+| `unsupported_media_type` | 415 | The request must be sent as JSON. | Reload the page and try again. |
 | `invalid_url` | 400 | That doesn't look like a link. | Paste a full link starting with https:// |
 | `playlist_unsupported` | 422 | Playlist links aren't supported yet. | Paste a link to a single video. (until Phase 7) |
 | `unsupported` | 422 | yt-dlp doesn't support this site or link. | Check the link, or try the page the video is on. |
