@@ -24,7 +24,7 @@ from yt_dlp import YoutubeDL
 from ldlp.config import Settings
 from ldlp.urls import NormalizedUrl
 from ldlp.ytdlp import formats
-from ldlp.ytdlp.base import CollectingLogger, base_params
+from ldlp.ytdlp.base import CollectingLogger, base_params, release_memory
 from ldlp.ytdlp.errors import LdlpError, from_exception
 
 log = logging.getLogger("ldlp.probe")
@@ -183,13 +183,16 @@ class ProbeService:
         params["extract_flat"] = "in_playlist"  # a playlist is listed, its items not extracted
         params["playlistend"] = MIX_ITEMS if "list=RD" in url else MAX_PLAYLIST_ITEMS
         started = time.perf_counter()
-        with YoutubeDL(params) as ydl:
-            info = ydl.extract_info(url, download=False)
-            info = ydl.sanitize_info(info)
-        log.info("probe %s took %.2fs", url, time.perf_counter() - started)
-        if info.get("_type") == "playlist":
-            info = compact_playlist(info)
-        return info, logger.warnings
+        try:
+            with YoutubeDL(params) as ydl:
+                info = ydl.extract_info(url, download=False)
+                info = ydl.sanitize_info(info)
+            log.info("probe %s took %.2fs", url, time.perf_counter() - started)
+            if info.get("_type") == "playlist":
+                info = compact_playlist(info)
+            return info, logger.warnings
+        finally:
+            release_memory()
 
     def _summarize(self, entry: ProbeEntry, url: NormalizedUrl, lang: str | None) -> dict[str, Any]:
         if entry.info.get("_type") == "playlist":

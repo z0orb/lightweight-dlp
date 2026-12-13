@@ -6,8 +6,12 @@ JavaScript challenge solver (ADR-0012): without it every solve parses the whole 
 The janitor keeps the newest :data:`PLAYER_CACHE_KEEP` cached players.
 """
 
+import ctypes
+import ctypes.util
+import functools
 import logging
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +65,27 @@ def prune_player_cache(settings: Settings, keep: int = PLAYER_CACHE_KEEP) -> int
 
 
 PLAYER_CACHE = enable_player_cache()
+
+
+@functools.cache
+def _malloc_trim():
+    if not sys.platform.startswith("linux"):
+        return None
+    try:
+        return ctypes.CDLL(ctypes.util.find_library("c") or "libc.so.6").malloc_trim
+    except OSError, AttributeError:
+        return None  # not glibc (musl has no malloc_trim)
+
+
+def release_memory() -> None:
+    """Give memory freed by an extraction back to the system (glibc only; a no-op elsewhere).
+
+    An extraction handles a few large strings (the page, YouTube's ~5 MB cached player); glibc
+    keeps such freed blocks in the heap, which kept the idle server ~10 MB larger after a probe.
+    """
+    trim = _malloc_trim()
+    if trim is not None:
+        trim(0)
 
 
 class CollectingLogger:

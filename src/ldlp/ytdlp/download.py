@@ -14,6 +14,7 @@ Progress, postprocessor and log callbacks go to a :class:`Reporter`; the worker 
 its pipe. Nothing here knows about processes.
 """
 
+import gc
 import json
 import shutil
 import time
@@ -29,7 +30,7 @@ from ldlp.config import Settings
 from ldlp.urls import site_name
 from ldlp.ytdlp import guard
 from ldlp.ytdlp import params as job_params
-from ldlp.ytdlp.base import CollectingLogger, base_params
+from ldlp.ytdlp.base import CollectingLogger, base_params, release_memory
 from ldlp.ytdlp.errors import LdlpError, classify_message, from_exception
 
 INFO_FILE = "info.json"
@@ -174,6 +175,9 @@ def run_playlist(
             shutil.rmtree(folder, ignore_errors=True)
             failed += 1
             continue
+        finally:
+            gc.collect()  # the item's info and player script; the next Deno run needs the room
+            release_memory()
         finished += 1
     return finished, failed
 
