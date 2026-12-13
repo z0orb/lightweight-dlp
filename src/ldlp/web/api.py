@@ -8,10 +8,11 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from ldlp.jobs.manager import JobManager
-from ldlp.jobs.models import Job, JobState
+from ldlp.jobs.models import ItemState, Job, JobState
 from ldlp.urls import InvalidUrl, normalize
 from ldlp.web import sse
 from ldlp.web.delivery import FileDelivery
+from ldlp.web.zipstream import ZipDelivery
 from ldlp.ytdlp.errors import LdlpError
 from ldlp.ytdlp.probe import ProbeService
 
@@ -114,15 +115,15 @@ async def create_job(request: Request) -> JSONResponse:
     except Exception:
         log.exception("creating a job crashed")
         return error_response(LdlpError("internal"))
-    return JSONResponse(
-        {
-            "job_id": job.id,
-            "events_url": _url_for(job, "events"),
-            "file_url": _url_for(job, "file"),
-            "suggested_name": job.suggested_name,
-        },
-        status_code=202,
-    )
+    body = {
+        "job_id": job.id,
+        "events_url": _url_for(job, "events"),
+        "file_url": None if job.is_playlist else _url_for(job, "file"),
+        "suggested_name": job.suggested_name,
+    }
+    if job.is_playlist:
+        body |= {"kind": "playlist", "zip_url": _url_for(job, "zip"), "items": list(job.items)}
+    return JSONResponse(body, status_code=202)
 
 
 async def get_job(request: Request) -> JSONResponse:
@@ -157,6 +158,45 @@ async def job_file(request: Request) -> Response:
     except LdlpError as exc:
         return error_response(exc)
     return FileDelivery(path, job.filename or path.name, lambda: manager.mark_delivered(job))
+
+
+async def item_file(request: Request) -> Response:
+    """``GET /api/jobs/{id}/items/{n}/file`` — one finished playlist item (Phase 7). Its folder
+    is deleted once the last byte went out."""
+    manager: JobManager = request.app.state.jobs
+    try:
+        job = _job(request)
+        item = job.items.get(request.path_params["index"])
+        if item is None:
+            raise LdlpError("not_found")
+        if item.state not in (ItemState.READY, ItemState.DELIVERED, ItemState.ERROR):
+            raise LdlpError("not_ready")
+        path = item.path
+        if item.state is not ItemState.READY or item.claimed or path is None:
+            raise LdlpError("expired")
+        if not path.is_file():
+            raise LdlpError("expired")
+    except LdlpError as exc:
+        return error_response(exc)
+    return FileDelivery(
+        path, item.filename or path.name, lambda: manager.mark_item_delivered(job, item.index)
+    )
+
+
+async def job_zip(request: Request) -> Response:
+    """``GET /api/jobs/{id}/zip`` — a playlist job's items as one ZIP, streamed (Phase 7)."""
+    manager: JobManager = request.app.state.jobs
+    try:
+        job = _job(request)
+        if not job.is_playlist:
+            raise LdlpError("not_found")
+        if job.state.is_end:
+            raise LdlpError("expired")
+        if job.zip_open:
+            raise LdlpError("zip_busy")
+    except LdlpError as exc:
+        return error_response(exc)
+    return ZipDelivery(job, manager)
 
 
 async def delete_job(request: Request) -> Response:

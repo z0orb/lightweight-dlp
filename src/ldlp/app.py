@@ -54,6 +54,8 @@ def create_app(
             Route("/api/jobs/{job_id}", api.delete_job, methods=["DELETE"]),
             Route("/api/jobs/{job_id}/events", api.job_events, methods=["GET"]),
             Route("/api/jobs/{job_id}/file", api.job_file, methods=["GET"]),
+            Route("/api/jobs/{job_id}/items/{index:int}/file", api.item_file, methods=["GET"]),
+            Route("/api/jobs/{job_id}/zip", api.job_zip, methods=["GET"]),
             Route("/api/options/catalog", options.get_catalog, methods=["GET"]),
             Route("/api/options/validate", options.validate, methods=["POST"]),
             Route("/api/system", system.info, methods=["GET"]),
