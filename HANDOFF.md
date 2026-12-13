@@ -16,7 +16,7 @@ did, what it left open, and what the next session needs to know.
 | | |
 |---|---|
 | Last session | Session 3 — 2026-12-12 (Phase 2) |
-| Branch | `main`, clean. **Not pushed:** 11 commits ahead of `origin/main` (Phase 2 + this handoff), waiting for the owner's OK |
+| Branch | `main`, clean, pushed to `origin` (`git@github.com:z0orb/lightweight-dlp.git`). Every session ends with a push (CLAUDE.md hard rule 6) |
 | Repository | <https://github.com/z0orb/lightweight-dlp> — public, MIT license |
 | Phases done | Phase 0, Phase 1, Phase 2 |
 | **Next** | **Phase 3 — Primary-flow UI (MVP)** → `docs/spec/phases/phase-3.md` (tag `v0.1.0` after it) |
@@ -57,7 +57,8 @@ worker processes · `6f740da` feat(api): add job endpoints with sse progress and
 details from phase 2 · `fd938a8` docs: record phase 2 results · `278cd52` merge · plus this
 handoff commit. Each commit passes tests and lint on its own.
 
-**Decisions by the user:** none.
+**Decisions by the user:** always push to GitHub at the end of every session, without asking. It's
+the off-site backup of this PC. Added as hard rule 6 in `CLAUDE.md`.
 
 **Gotchas found**
 - **Windows pipe-handle quirk:** CPython keeps a duplicate of a pipe handle in the parent until the
@@ -75,7 +76,6 @@ handoff commit. Each commit passes tests and lint on its own.
   `from conftest import …`. Shared helpers live in `tests/integration/e2e.py` instead.
 
 **Left open**
-- **Push:** the 11 new commits on `main` are not pushed yet (owner's OK needed).
 - The app's own loggers (`ldlp.*`) aren't configured, so job and probe INFO lines don't show in the
   server output (pre-existing; noted for Phase 3/4).
 - The POSIX cancel path is only unit-tested; verify it in the container in Phase 4.
