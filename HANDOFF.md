@@ -15,19 +15,91 @@ did, what it left open, and what the next session needs to know.
 
 | | |
 |---|---|
-| Last session | Session 6 — 2026-12-13 (Phase 5) |
-| Branch | `main`, clean, pushed to `origin` (`git@github.com:z0orb/lightweight-dlp.git`) with tags `v0.1.0`, `v0.2.0`. Every session ends with a push (CLAUDE.md hard rule 6) |
+| Last session | Session 7 — 2026-12-13 (Phase 6) |
+| Branch | `main`, clean, pushed to `origin` (`git@github.com:z0orb/lightweight-dlp.git`) with tags `v0.1.0`, `v0.2.0`; `phase/6-advanced` merged (also pushed). Every session ends with a push (CLAUDE.md hard rule 6) |
 | Repository | <https://github.com/z0orb/lightweight-dlp> — public, MIT license |
-| Phases done | Phase 0–5 (`v0.1.0` after 3, `v0.2.0` after 4; no tag for 5) |
-| **Next** | **Phase 6 — Advanced options (full yt-dlp coverage)** → `docs/spec/phases/phase-6.md` |
-| How the tool runs | **Daily use: Docker Desktop**, container `lightweight-dlp-ldlp-1` (compose project `lightweight-dlp`), at <http://127.0.0.1:8000>. Start/stop with Docker Desktop's buttons or `docker compose -f deploy/compose.yaml up -d` / `down`. It is running now, rebuilt with Phase 5, **yt-dlp 2026.12.12 from `/data/pylib`** (in-app update; Settings → Reset goes back to the image's 2026.12.06). No cookies, no proxy, `pot` profile off. Dev server (`uv run python -m ldlp serve --reload`) uses the same port: stop the container first |
+| Phases done | Phase 0–6 (`v0.1.0` after 3, `v0.2.0` after 4; no tag for 5–6; `v1.0.0` after 7) |
+| **Next** | **Phase 7 — Playlists, multi-file delivery & polish** → `docs/spec/phases/phase-7.md` |
+| How the tool runs | **Daily use: Docker Desktop**, container `lightweight-dlp-ldlp-1` (compose project `lightweight-dlp`), at <http://127.0.0.1:8000>. Start/stop with Docker Desktop's buttons or `docker compose -f deploy/compose.yaml up -d` / `down`. It is running now, **rebuilt with Phase 6**, yt-dlp 2026.12.12 from `/data/pylib` (in-app update; Settings → Reset goes back to the image's 2026.12.06). No cookies, no proxy, `pot` profile off. Dev server (`uv run python -m ldlp serve --reload`) uses the same port: stop the container first |
 | Dev environment | Windows 11, uv 0.13.13, Python 3.14.10 (uv-managed, outside AppData), Deno 2.9.9, ffmpeg 9.1 (both on PATH), yt-dlp 2026.12.06, Docker Desktop 29.10.1 (WSL2, cgroup v2), Thorium installed, Firefox not installed |
-| Open checks | (1) Thorium's real save dialog against the container. (2) Docker Desktop "Start when you sign in" is **off**: the owner turns it on, then the reboot check. (3) Real cookies from a throwaway account (age-restricted video). See Session 6 → Left open |
+| Open checks | (1) Thorium's real save dialog against the container (now also for a `.zip` result). (2) Docker Desktop "Start when you sign in" is **off**: the owner turns it on, then the reboot check. (3) Real cookies from a throwaway account (age-restricted video). See Session 7 → Left open |
 | Blockers | None |
 
 ---
 
 ## Sessions (newest first)
+
+### Session 7 — 2026-12-13 — Phase 6 (advanced options, full yt-dlp coverage)
+
+**Goal:** implement Phase 6 per `docs/spec/phases/phase-6.md`: the option catalog, the option guard,
+curated More options and the searchable "All yt-dlp options" dialog with presets.
+
+**What was done**
+1. **Built on `phase/6-advanced`**, merged with `--no-ff` (no tag; `v1.0.0` comes after 7):
+   - `ytdlp/guard.py`: two-pass check of user flags. Pass 1 runs yt-dlp's parser with every option
+     wrapped, so a denied one (by `dest`) is refused before it does anything; output templates must
+     stay in the job folder. Pass 2 `parse_options()` → params that differ from the defaults.
+   - `ytdlp/catalog.py` (323 options, 57 denied, ~18 KB gz, in memory) + `python -m ldlp
+     dump-options`; `web/options.py`: `GET /api/options/catalog` (ETag, 304),
+     `POST /api/options/validate` (errors, notes, `changes_format`, `ext`, `extra_files`).
+   - `params.py`: `JobOptions` gains `trim_*`, `sponsorblock`, `filename_tpl`, `subs_*`,
+     `split_chapters`, `argv`, `override_format`; More options → yt-dlp params/PPs; the user's flags
+     merged (server keys never, format only with override, cuts combined); PPs in yt-dlp's CLI order.
+   - `download.py`: several files → one stored ZIP; whole file dropped after a chapter split;
+     verbose flag forwards debug lines; PPs before the download don't start "processing".
+   - UI: `more.js` (More options, first load) and `options.js` (dialog, lazy): chips, typed inputs,
+     shell-split raw flags checked live, override switch, presets, Reset.
+2. **Fix found live:** Trim through `download_ranges` came back 40 s for a 30 s cut (ffmpeg copy from
+   the remote stream starts at its previous seek point) and took 130 s; now cut locally with
+   ModifyChapters `remove_ranges`: exact (30.00 s) and 6 s.
+3. **Verified:** offline integration tests (tags/cover via mutagen, trim, SponsorBlock cut, split →
+   ZIP, file names, flags, override); live on YouTube (trim, SponsorBlock 83.3 s removed exactly,
+   split into 4 tracks, subtitles embedded and as SRT files); the dialog in the built-in browser
+   at desktop/360 px, dark/light (search ≤ 2.5 ms incl. layout, presets round trip); the container
+   rebuilt: idle 68.0 MB, job peak ≤ 176 MB, dialog +0.5 MB; first load 22.8 KB.
+4. **Tests:** 786 unit (150 new) + 13 integration (9 new).
+
+**Commits:** `e062275` feat(ytdlp): enforce option deny-list before yt-dlp parses user flags ·
+`3d35b9e` feat(ytdlp): generate option catalog from yt-dlp parser · `428de72` feat(api): add option
+catalog and validate endpoints · `b632318` feat(jobs): apply more options and checked user flags to
+downloads · `6a76d28` feat(ui): add curated more-options section · `9ad255c` feat(ui): add
+searchable all-options dialog with presets · `a91cb9a` test(jobs): check tags, cover art, trim and
+zip output offline · `257896a` fix(jobs): cut trims from the downloaded file so they are exact ·
+`888e9ad` docs(spec): record option guard, catalog and more options from phase 6 · `ea0827f` perf:
+record memory and search timings with advanced options · `68412cf` docs: describe more options and
+the yt-dlp option dialog in the readme · `6eac635` docs: record phase 6 results · `898da63` merge ·
+plus this handoff commit.
+
+**Decisions by the user:** none. (Decided in the build, recorded in `docs/progress.md`: `--proxy`
+stays denied in flags; several files arrive as one ZIP; "Split by chapters" keeps only the tracks.)
+
+**Gotchas found**
+- **`parse_options` reads `--config-locations` files and `--version`/`-h` exit while parsing**, so a
+  deny check after parsing is too late. The guard wraps each `Option.process` of its own parser.
+- **`--download-sections` with stream copy isn't exact** on YouTube (DASH WebM/M4A): up to ~10 s
+  early. Local cutting with ModifyChapters is exact for audio.
+- yt-dlp's parser raises `OptParseError` (its `error()` is overridden), not `SystemExit`.
+- `--audio-quality 0` alone changes nothing (only with `-x`); `--embed-subs` + `--write-subs` keeps
+  the subtitle files (extra files → ZIP), `--embed-subs` alone doesn't.
+- Output templates: field values and `|fallback` texts are sanitized by yt-dlp (`/` → `⧸`); only the
+  literal template text can escape the folder.
+- Showing all 323 catalog rows again cost ~20 ms of layout; `content-visibility: auto` → ≤ 2.5 ms.
+- The dev server's `--reload` again missed edits (Windows); restarting the preview fixed it. The
+  in-app browser's network dropped once mid-session (DNS timeouts); a retry later worked.
+- A `cat > file` without a heredoc in Git Bash waits on stdin forever (cost one 2-minute hang).
+
+**Left open**
+- **Thorium save dialog** (from Phases 3–4), now also with a `.zip` result: open
+  <http://127.0.0.1:8000> in Thorium, turn on "Split by chapters" on a video with chapters, press
+  Download: the save dialog should suggest `<title>.zip`.
+- **Docker Desktop autostart** is still off (owner's setting), so the reboot check is open too.
+- Real cookies from a throwaway account weren't tried; age-restricted videos are untested end to end.
+- The built-in browser pane saved the test downloads (Deadfire Shanties MP3s); they can be deleted.
+- Not done: nothing else in Phase 6's scope.
+
+**Next session:** open a session in `C:\Projects\Lightweight-dlp\lightweight-dlp` and prompt
+*"Implement Phase 7 per docs/spec/phases/phase-7.md"*. Read the Phase 6 notes in `docs/progress.md`
+first (one job's ZIP vs. the playlist's streamed ZIP, `outputs()`, preferences keys).
 
 ### Session 6 — 2026-12-13 — Phase 5 (YouTube resilience & yt-dlp maintenance)
 
