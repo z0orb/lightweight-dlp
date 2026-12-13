@@ -18,6 +18,28 @@ Python 3.14 · Starlette + uvicorn · yt-dlp (as a library) · ffmpeg · Deno ·
 (no build step) · Docker. It runs in Docker Desktop on a local PC at `http://127.0.0.1:8000` for now,
 and later on a VPS behind Caddy. Reasons are recorded in [`docs/adr/`](docs/adr/).
 
+## Running locally
+
+Requirements: [Docker Desktop](https://www.docker.com/products/docker-desktop/). From the repository
+root:
+
+```powershell
+docker compose -f deploy/compose.yaml up -d --build
+```
+
+Then open <http://127.0.0.1:8000>. The port is published on `127.0.0.1` only, so nothing else on
+your network can reach it; there is no login in this mode.
+
+- **Start / stop:** the Start and Stop buttons next to *lightweight-dlp* on Docker Desktop's
+  *Containers* page, or `docker compose -f deploy/compose.yaml up -d` / `down`.
+- **Always on:** turn on *Start Docker Desktop when you sign in* (Settings → General). The container
+  restarts by itself unless you stopped it.
+- **Update:** `git pull`, then the same `up -d --build`.
+- Files go wherever your browser saves them. The container keeps only its cache and settings in
+  the `ldlp-data` volume.
+
+Details: [Operations → Local mode](docs/spec/05-ops.md), measurements: [docs/perf.md](docs/perf.md).
+
 ## Development
 
 Requirements: [uv](https://docs.astral.sh/uv/), ffmpeg and Deno on `PATH`.
@@ -42,6 +64,7 @@ uv run ruff check
 - [UX spec](docs/spec/03-ux.md)
 - [Security](docs/spec/04-security.md)
 - [Operations](docs/spec/05-ops.md)
+- [Performance measurements](docs/perf.md)
 - [Phase plan](docs/spec/phases/)
 - [Session handoff log](HANDOFF.md)
 - [Contributing](CONTRIBUTING.md)
