@@ -201,6 +201,7 @@ class SystemService:
         return {
             "app": __version__,
             "ytdlp": running["version"],
+            "ytdlp_channel": running["channel"],
             "ytdlp_source": running["source"],
             "ffmpeg": _tool_version(["ffmpeg", "-version"], 2),
             "deno": _tool_version(["deno", "--version"], 1),
@@ -258,7 +259,9 @@ class SystemService:
             "ytdlp": {
                 "channel": channel,
                 "latest": latest,
-                "available": update.update_available(versions["ytdlp"], channel, latest),
+                "available": update.update_available(
+                    versions["ytdlp"], versions["ytdlp_channel"], channel, latest
+                ),
                 "checked_at": check.get("at"),
                 "checking": checking,
                 "check_error": check.get("error"),
@@ -310,7 +313,7 @@ class SystemService:
             version = await asyncio.to_thread(update.staged_version, staged)
             run.version = version
             current = (await self.versions())["ytdlp"]
-            if version == current:
+            if update.same_version(version, current):
                 await asyncio.to_thread(pylib.discard_next, self.data_dir)
                 run.add(f"yt-dlp {version} is already in use; nothing changes.")
                 run.state = "unchanged"

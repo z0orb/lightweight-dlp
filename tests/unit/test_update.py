@@ -61,23 +61,30 @@ LATEST = {"stable": "2026.12.12", "nightly": "2026.12.12.235104.dev0"}
 
 
 @pytest.mark.parametrize(
-    ("running", "channel", "expected"),
+    ("running", "running_channel", "channel", "expected"),
     [
-        ("2026.12.06", "stable", True),
-        ("2026.12.12", "stable", False),
-        ("2026.12.06", "nightly", True),
-        ("2026.12.12.235104.dev0", "nightly", False),
+        ("2026.12.06", "stable", "stable", True),
+        ("2026.12.12", "stable", "stable", False),
+        ("2026.12.06", "stable", "nightly", True),
+        # an installed nightly reports itself without PyPI's ".dev0"
+        ("2026.12.12.235104", "nightly", "nightly", False),
+        ("2026.12.10.232943", "nightly", "nightly", True),
         # back to stable after a nightly: an update, although the release is "older"
-        ("2026.12.12.235104.dev0", "stable", True),
-        ("2026.12.13", "stable", False),  # newer than PyPI's (e.g. a check from yesterday)
+        ("2026.12.12.235104", "nightly", "stable", True),
+        ("2026.12.13", "stable", "stable", False),  # newer than PyPI's (a check from yesterday)
     ],
 )
-def test_update_available(running, channel, expected):
-    assert update.update_available(running, channel, LATEST) is expected
+def test_update_available(running, running_channel, channel, expected):
+    assert update.update_available(running, running_channel, channel, LATEST) is expected
 
 
 def test_update_available_without_a_check():
-    assert update.update_available("2026.12.06", "stable", {"stable": None}) is False
+    assert update.update_available("2026.12.06", "stable", "stable", {"stable": None}) is False
+
+
+def test_same_version_ignores_the_dev_suffix():
+    assert update.same_version("2026.12.12.235104", "2026.12.12.235104.dev0")
+    assert not update.same_version("2026.12.12", "2026.12.12.235104.dev0")
 
 
 def test_pip_command_stable(tmp_path):
@@ -139,4 +146,5 @@ def test_staged_version_rejects_an_empty_folder(tmp_path):
 def test_running_reports_the_bundled_version(tmp_path):
     info = update.running(tmp_path / "pylib")
     assert info["source"] == "bundled"
+    assert info["channel"] == "stable"
     assert info["version"] == sys.modules["yt_dlp.version"].__version__

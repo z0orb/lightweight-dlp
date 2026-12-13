@@ -23,6 +23,7 @@ PYPI_URL = "https://pypi.org/pypi/yt-dlp/json"
 PACKAGE = "yt-dlp[default]"
 PYPI_TIMEOUT_S = 15
 _NUMBERS = re.compile(r"\d+")
+_DEV = re.compile(r"\.dev\d*$")
 
 
 def version_key(version: str) -> tuple[int, ...]:
@@ -31,7 +32,7 @@ def version_key(version: str) -> tuple[int, ...]:
     yt-dlp versions are dates, with nightlies adding a build time and ``.devN``. A nightly built
     after a stable release of the same day counts as newer, which matches how they're made.
     """
-    head = version.split("+", 1)[0].replace(".dev", ".")
+    head = _DEV.sub("", version.split("+", 1)[0])
     return tuple(int(n) for n in _NUMBERS.findall(head))
 
 
@@ -74,22 +75,32 @@ def latest_from_pypi(timeout: float = PYPI_TIMEOUT_S) -> dict[str, str | None]:
         raise OSError(f"unexpected answer from PyPI: {exc}") from None
 
 
-def update_available(running_version: str, channel: str, latest: dict[str, str | None]) -> bool:
-    """Whether installing ``latest[channel]`` would change the running version.
+def same_version(a: str, b: str) -> bool:
+    """``2026.12.12.235104`` (what a nightly reports itself as) equals PyPI's
+    ``2026.12.12.235104.dev0``."""
+    return version_key(a) == version_key(b)
+
+
+def update_available(
+    running_version: str, running_channel: str, channel: str, latest: dict[str, str | None]
+) -> bool:
+    """Whether installing ``latest[channel]`` would change the running yt-dlp.
 
     Switching channel counts as an update (stable after a nightly goes back to the release)."""
     target = latest.get(channel)
-    if not target or target == running_version:
+    if not target:
         return False
-    if channel_of(running_version) != channel:
-        return True
+    if running_channel != channel:
+        return not same_version(target, running_version)
     return version_key(target) > version_key(running_version)
 
 
 def running(pylib: Path) -> dict[str, Any]:
-    """The imported yt-dlp: ``{"version", "source": "updated" | "bundled"}``."""
+    """The imported yt-dlp: ``{"version", "channel": "stable" | "nightly",
+    "source": "updated" | "bundled"}``. A nightly's version has no ``.dev0``; its channel comes
+    from ``yt_dlp.version.CHANNEL`` (``nightly``, or ``master`` for even newer builds)."""
     import yt_dlp
-    from yt_dlp.version import __version__
+    from yt_dlp.version import CHANNEL, __version__
 
     source = "bundled"
     try:
@@ -97,7 +108,8 @@ def running(pylib: Path) -> dict[str, Any]:
         source = "updated"
     except ValueError:
         pass
-    return {"version": __version__, "source": source}
+    channel = "stable" if CHANNEL == "stable" and not is_nightly(__version__) else "nightly"
+    return {"version": __version__, "channel": channel, "source": source}
 
 
 def pip_python() -> str:
