@@ -1,6 +1,7 @@
 import pytest
 from starlette.testclient import TestClient
 
+from conftest import local_client
 from ldlp.app import create_app
 from ldlp.config import Settings
 
@@ -12,7 +13,7 @@ def _isolated_data_dir(tmp_path, monkeypatch):
 
 
 def make_client() -> TestClient:
-    return TestClient(create_app(Settings()))
+    return local_client(create_app(Settings()))
 
 
 def test_healthz_reports_ok():

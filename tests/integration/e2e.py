@@ -23,7 +23,7 @@ class App:
         self.base_url = base_url
         self.manager = manager
         self.extractions = extractions
-        self.client = httpx2.Client(base_url=base_url, timeout=30)
+        self.client = httpx2.Client(base_url=base_url, headers={"Origin": base_url}, timeout=30)
 
 
 @contextmanager

@@ -11,8 +11,8 @@ VPS is bought, any time after Phase 4.
 | 0 | Foundation & specs | Local | **Done** | — |
 | 1 | Link cleanup & probe API | Local | **Done** | — |
 | 2 | Job engine, progress streaming & file delivery | Local | **Done** | — |
-| 3 | Primary-flow UI (MVP) | Local | Next | `v0.1.0` |
-| 4 | Container & local deployment | Local | Not started | `v0.2.0` |
+| 3 | Primary-flow UI (MVP) | Local | **Done** | `v0.1.0` |
+| 4 | Container & local deployment | Local | Next | `v0.2.0` |
 | 5 | YouTube resilience & yt-dlp maintenance | Local | Not started | — |
 | 6 | Advanced options (full yt-dlp coverage) | Local | Not started | — |
 | 7 | Playlists, multi-file delivery & polish | Local | Not started | `v1.0.0` |
@@ -26,6 +26,73 @@ Open a session with `lightweight-dlp/` as the working directory and prompt:
 > Implement Phase N per docs/spec/phases/phase-N.md
 
 ## Log
+
+### Phase 3 — Primary-flow UI (MVP) (2026-12-13)
+
+**Acceptance**
+- [~] Chromium flow, checked in the built-in browser (Chromium 156 / Electron) at `localhost:8000`:
+      `?url=…FUyIG3jXTwg&list=RDFUyIG3jXTwg&index=3` → "Cleaned: `youtube.com/watch?v=FUyIG3jXTwg`
+      (removed playlist & tracking parts)" → Audio, Opus 124 kbps preselected with "★ Best quality" →
+      Download → stepper (Getting info ✓ · Downloading · Converting · Saving), bar, live log →
+      green **Download complete**. The built-in browser has no `showSaveFilePicker`, so the picker
+      path ran against a stand-in that returns an OPFS file handle: the job's MP3 (4,823,202 bytes,
+      `ID3` header) was streamed into the chosen file, then the page sent `DELETE`. **Not yet seen
+      with Thorium's real save dialog** (a native dialog that can't be driven from here).
+- [~] Fallback (no File System Access API): the same flow in the built-in browser ran through
+      `<a download>` and finished on the `delivered` event (Opus, and a 1080p MP4 merge). Firefox
+      isn't installed on this PC, so Firefox itself is unchecked; it takes this code path.
+- [x] Defaults: paste (or `?url=` / Enter) + Download, plus the save dialog. With the stand-in,
+      Enter on a format row starts the download too.
+- [x] Save dialog cancelled (`AbortError`) → Ready, no error, no job created, focus on Download.
+- [x] `scripts/check_budget.py`: **17.5 KB** compressed (gzip -6) for HTML + CSS + JS + sprite +
+      favicon, budget 30 KB; a unit test runs it. External requests on the page: `i.ytimg.com` only.
+- [x] Keyboard: type link + Enter → focus on the preselected row → arrows → Enter → focus on Cancel →
+      Esc asks "Cancel this download?" → back to Ready; Done focuses "Download another"; errors focus
+      "Try again". Focus ring 2 px accent everywhere. AA contrast: a unit test checks every token
+      pair in both themes (found the light warning colour at 4.1:1; now `#966000`).
+- [x] 360 px: no horizontal scrolling (`scrollWidth` 360), audio, video and WebM views checked, dark
+      and light.
+- [x] Errors: "hello there" → "That doesn't look like a link." (`invalid_url`); a missing video →
+      "This video isn't available." (`unavailable`); Details opens itself, Copy log next to Try again.
+- [x] `?url=` probes on load and is removed from the address bar; the bookmarklet in the footer is
+      `javascript:location.href='http://localhost:8000/?url='+encodeURIComponent(location.href)`
+      (origin from the page).
+- [x] Screenshots in the built-in browser at desktop (dark) and 360 px (dark and light).
+- [x] Safety baseline (`tests/unit/test_security.py`, 35 tests, and against the live server):
+      `POST /api/jobs` with `Origin: https://evil.example` → 403, `Host: evil.example` → 400,
+      form-encoded `POST /api/probe` → 415.
+- [x] `uv run ruff check`, `uv run ruff format --check`, `uv run pytest` — 518 passed
+      (+ 4 integration).
+- [x] Merged to `main`, tagged `v0.1.0`.
+
+**Deviations from the spec** (written back into `01-architecture.md`, `02-api.md`, `03-ux.md`,
+`04-security.md`)
+- Assets live under `/assets/<version>/…` with **one hash over the whole set** instead of one per
+  file: the ES modules import each other by relative path (`./api.js`), and an import map would
+  need an inline script (CSP). The icon sprite is inlined into the page (no extra request);
+  everything is gzipped in memory at startup.
+- New error codes `bad_host` (400), `forbidden_origin` (403), `unsupported_media_type` (415). A
+  state-changing request with neither `Origin` nor `Referer` is refused; `localhost` and
+  `127.0.0.1` count as different origins.
+- Tests talk to the app through `conftest.local_client` (allowed Host + matching Origin).
+- Light `--warning` is `#966000` (the spec's `#a86b00` missed AA).
+- Preferences are saved when a download starts (type, audio kind or container), not on each click.
+- The stepper shows "Converting" for every option except `v:best:*` (audio always gets tags and
+  cover art, video is merged); the live label below it says what really happens.
+- Also in this phase: `serve` configures the `ldlp.*` loggers (`LDLP_LOG_LEVEL`), stops waiting for
+  open event streams after 3 s on shutdown (uvicorn otherwise waits forever, which also blocked
+  `--reload`), and `--reload` watches the frontend files. The job log no longer shows the absolute
+  job folder when the data dir is relative.
+
+**Notes for the next phase**
+- Check the real save dialog in Thorium (and Firefox, if installed) once at
+  `http://127.0.0.1:8000`; nothing else in the flow depends on it.
+- Container stop: `timeout_graceful_shutdown=3` means `docker stop` ends within its 10 s default
+  even with an open progress stream.
+- In the container the page is still served by the app itself (no Caddy locally), gzip included.
+- `--reload` on Windows sometimes misses a quick series of edits; restart the dev server if the
+  asset version in the page doesn't change.
+- `/favicon.ico` 404s once per visit in some browsers (the page declares `favicon.svg`); harmless.
 
 ### Phase 2 — Job engine, progress streaming & file delivery (2026-12-12)
 

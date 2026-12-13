@@ -8,6 +8,21 @@ from yt_dlp.utils import DownloadError, GeoRestrictedError, UnsupportedError, Us
 # code -> (HTTP status, message shown to the user, hint)
 ERRORS: dict[str, tuple[int, str, str]] = {
     "bad_request": (400, "The request was malformed.", "Reload the page and try again."),
+    "bad_host": (
+        400,
+        "This address isn't allowed.",
+        "Open the tool at http://127.0.0.1:8000, or add the name to LDLP_ALLOWED_HOSTS.",
+    ),
+    "forbidden_origin": (
+        403,
+        "This request came from another website.",
+        "Use the tool from its own page.",
+    ),
+    "unsupported_media_type": (
+        415,
+        "The request must be sent as JSON.",
+        "Reload the page and try again.",
+    ),
     "invalid_url": (
         400,
         "That doesn't look like a link.",

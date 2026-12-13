@@ -287,3 +287,21 @@ def test_download_label():
         "Downloading from example.org"
     )
     assert download.download_label({}) == "Downloading from the site"
+
+
+def test_log_lines_drop_the_absolute_form_of_a_relative_job_folder(tmp_path, monkeypatch):
+    """With a relative data dir (native dev), yt-dlp still logs absolute paths (MoveFiles)."""
+    monkeypatch.chdir(tmp_path)
+    relative = Path("data") / "jobs" / "j_x"
+    relative.mkdir(parents=True)
+    lines: list[str] = []
+
+    class Report:
+        def log(self, level, msg):
+            lines.append(msg)
+
+    logger = download._ForwardingLogger(Report(), relative)
+    logger.info(
+        f'[MoveFiles] Moving file "{relative / "a.opus"}" to "{relative.resolve() / "a.opus"}"'
+    )
+    assert lines == ['[MoveFiles] Moving file "a.opus" to "a.opus"']

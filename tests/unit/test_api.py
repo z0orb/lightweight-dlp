@@ -4,7 +4,7 @@ import pytest
 from starlette.testclient import TestClient
 from yt_dlp.utils import DownloadError
 
-from conftest import load_fixture
+from conftest import load_fixture, local_client
 from ldlp.app import create_app
 from ldlp.config import Settings
 from ldlp.ytdlp.probe import ProbeService
@@ -21,7 +21,7 @@ URL = "https://www.youtube.com/watch?v=FUyIG3jXTwg&list=RDFUyIG3jXTwg&index=3"
 
 def client_with(extractor) -> TestClient:
     settings = Settings()
-    return TestClient(create_app(settings, ProbeService(settings, extractor=extractor)))
+    return local_client(create_app(settings, ProbeService(settings, extractor=extractor)))
 
 
 def ok_extractor(url: str):
@@ -64,7 +64,9 @@ def test_probe_rejects_bad_input(payload, status, code):
 
 def test_probe_rejects_non_json_body():
     with client_with(ok_extractor) as client:
-        response = client.post("/api/probe", content=b"url=x")
+        response = client.post(
+            "/api/probe", content=b"url=x", headers={"Content-Type": "application/json"}
+        )
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "bad_request"
 
@@ -117,7 +119,7 @@ def test_busy_returns_503_with_retry_after():
     settings = Settings(max_probes=1)
     service = ProbeService(settings, extractor=slow)
     service._max_pending = 0  # every new extraction counts as saturated
-    with TestClient(create_app(settings, service)) as client:
+    with local_client(create_app(settings, service)) as client:
         response = client.post("/api/probe", json={"url": URL})
     gate.set()
     assert response.status_code == 503

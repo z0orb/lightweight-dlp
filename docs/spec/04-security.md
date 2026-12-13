@@ -24,7 +24,10 @@ requests to `127.0.0.1`, through CSRF or DNS rebinding. Controls:
 
 - `Host` header must be `127.0.0.1[:port]`, `localhost[:port]`, or a name listed in
   `LDLP_ALLOWED_HOSTS`; anything else gets `400`. This blocks DNS rebinding.
-- `Origin` (fallback `Referer`) must match the host on every `POST`/`PUT`/`DELETE`; otherwise `403`.
+- `Origin` (fallback `Referer`) must match the host on every `POST`/`PUT`/`PATCH`/`DELETE`; otherwise
+  `403`. A request with neither header is refused as well (browsers always send `Origin` on these
+  requests, so only non-browser clients are affected, and they can set it). `localhost` and
+  `127.0.0.1` are different origins: the page only talks to the host it was loaded from.
 - API `POST`s require `Content-Type: application/json`. Foreign pages can't send that without a
   CORS preflight, and the app never answers preflights.
 - The dev server (native Windows) binds to `127.0.0.1` by default.

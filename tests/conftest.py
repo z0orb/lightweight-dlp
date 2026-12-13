@@ -5,7 +5,10 @@ import os
 from functools import cache
 from pathlib import Path
 
+from starlette.testclient import TestClient
+
 FIXTURES = Path(__file__).parent / "fixtures"
+LOCAL_ORIGIN = "http://127.0.0.1:8000"
 YOUTUBE_FIXTURES = ["youtube_music", "youtube_multilang", "youtube_short"]
 
 
@@ -17,6 +20,12 @@ def _load(name: str) -> dict:
 def load_fixture(name: str) -> dict:
     """A fresh copy of a recorded info dict (see scripts/record_fixture.py)."""
     return copy.deepcopy(_load(name))
+
+
+def local_client(app, **kwargs) -> TestClient:
+    """A test client that talks to the app the way its own page does: an allowed ``Host`` and a
+    matching ``Origin`` (``web/security.py``)."""
+    return TestClient(app, base_url=LOCAL_ORIGIN, headers={"Origin": LOCAL_ORIGIN}, **kwargs)
 
 
 def pid_alive(pid: int) -> bool:

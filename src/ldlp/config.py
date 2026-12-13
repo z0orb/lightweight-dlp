@@ -27,6 +27,15 @@ def parse_size(value: str) -> int:
     return int(amount * _SIZE_UNITS[unit])
 
 
+def parse_hosts(value: str) -> tuple[str, ...]:
+    """Parse a comma-separated list of host names (``LDLP_ALLOWED_HOSTS``), lower-cased."""
+    hosts = tuple(part.strip().lower() for part in value.split(",") if part.strip())
+    for host in hosts:
+        if any(c in host for c in "/@ ") or host.startswith("."):
+            raise ValueError(f"invalid host name: {host!r}")
+    return hosts
+
+
 def parse_bool(value: str) -> bool:
     text = value.strip().lower()
     if text in _TRUE:
@@ -41,6 +50,7 @@ class Settings:
     data_dir: Path = Path("data")
     host: str = "127.0.0.1"
     port: int = 8000
+    allowed_hosts: tuple[str, ...] = ()
     log_level: str = "info"
     max_concurrent_jobs: int = 1
     max_probes: int = 2
@@ -68,6 +78,7 @@ class Settings:
             "data_dir": Path,
             "host": str,
             "port": int,
+            "allowed_hosts": parse_hosts,
             "log_level": lambda v: v.lower(),
             "max_concurrent_jobs": int,
             "max_probes": int,
