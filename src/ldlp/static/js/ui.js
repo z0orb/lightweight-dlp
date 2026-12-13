@@ -41,10 +41,13 @@ export const el = {
   log: $('log'),
   copyLog: $('copy-log'),
   bookmarklet: $('bookmarklet'),
+  settingsOpen: $('settings-open'),
+  settingsDot: $('settings-dot'),
+  errSettings: $('err-settings'),
 };
 
 /** Build an element: h('span', {class: 'x'}, 'text', child…). */
-function h(tag, attrs = {}, ...children) {
+export function h(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(attrs)) {
     if (value === false || value == null) continue;
@@ -56,7 +59,7 @@ function h(tag, attrs = {}, ...children) {
   return node;
 }
 
-function icon(name) {
+export function icon(name) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('class', 'icon');
   svg.setAttribute('aria-hidden', 'true');
@@ -254,10 +257,26 @@ export function done(name, bytes) {
   el.doneFile.textContent = [name, bytes != null ? size(bytes) : null].filter(Boolean).join(' · ');
 }
 
+// Errors that a setting can fix link straight to its section of the Settings dialog.
+const SETTINGS_FOR = {
+  bot_check: ['cookies', 'Open cookie settings'],
+  age_restricted: ['cookies', 'Open cookie settings'],
+  geo_blocked: ['proxy', 'Open proxy settings'],
+};
+
 export function error(err) {
   el.errMsg.textContent = err.message || 'Something went wrong.';
   el.errHint.textContent = err.hint || '';
   el.errHint.hidden = !err.hint;
+  const [section, label] = SETTINGS_FOR[err.code] || [];
+  el.errSettings.hidden = !section;
+  el.errSettings.dataset.section = section || '';
+  if (label) el.errSettings.lastChild.textContent = label;
+}
+
+export function updateDot(available) {
+  el.settingsDot.hidden = !available;
+  el.settingsOpen.title = available ? 'A yt-dlp update is available' : '';
 }
 
 // --- details log --------------------------------------------------------------------------------

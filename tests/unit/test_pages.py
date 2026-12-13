@@ -186,3 +186,9 @@ def test_token_contrast(theme, fg, bg, minimum):
     tokens = _themes()[theme]
     ratio = contrast(tokens[fg], tokens[bg])
     assert ratio >= minimum, f"{theme}: --{fg} on --{bg} is {ratio:.2f}:1"
+
+
+def test_the_settings_module_loads_lazily(built):
+    assert "js/settings.js" in built.assets
+    assert "js/settings.js" not in built.first_load()
+    assert "settings.js" not in built.index.body.decode()
