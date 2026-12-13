@@ -29,6 +29,7 @@ def test_index_refers_to_versioned_assets(built):
     html = built.index.body.decode()
     assert "/static/" not in html
     assert f'href="/assets/{built.version}/app.css"' in html
+    assert f'src="/assets/{built.version}/js/main.js"' in html
     assert re.fullmatch(r"[0-9a-f]{12}", built.version)
 
 
@@ -38,6 +39,28 @@ def test_index_inlines_the_icon_sprite(built):
     for name in ["link", "music", "video", "download", "check", "x", "chevron", "gear", "star"]:
         assert f'<symbol id="i-{name}"' in html
     assert "icons.svg" not in built.assets
+
+
+def test_every_module_import_resolves(built):
+    for name, asset in built.assets.items():
+        if not name.endswith(".js"):
+            continue
+        for target in re.findall(r"from '\./([\w.]+)'", asset.body.decode()):
+            assert f"js/{target}" in built.assets, f"{name} imports a missing module {target}"
+
+
+def test_markup_has_no_inline_script_style_or_handlers(built):
+    """The Phase 8 CSP (script-src/style-src 'self') must not need any exception."""
+    html = built.index.body.decode()
+    assert not re.search(r"<script(?![^>]*\bsrc=)[^>]*>", html)
+    assert "<style" not in html
+    assert not re.search(r"\sstyle=", html)
+    assert not re.search(r"\son[a-z]+=", html)
+    for name, asset in built.assets.items():
+        if name.endswith(".js"):
+            text = asset.body.decode()
+            assert "innerHTML" not in text, name
+            assert "setAttribute('style'" not in text, name
 
 
 def test_version_changes_with_the_content(tmp_path):
@@ -76,13 +99,13 @@ def test_index_is_not_cached_and_compressed():
 def test_assets_are_immutable(built):
     with client() as c:
         css = c.get(f"/assets/{built.version}/app.css")
-        js = c.get(f"/assets/{built.version}/favicon.svg", headers={"Accept-Encoding": "identity"})
+        js = c.get(f"/assets/{built.version}/js/main.js", headers={"Accept-Encoding": "identity"})
     assert css.status_code == 200
     assert css.headers["cache-control"] == "public, max-age=31536000, immutable"
     assert css.headers["content-type"] == "text/css; charset=utf-8"
-    assert js.headers["content-type"] == "image/svg+xml"
+    assert js.headers["content-type"] == "text/javascript; charset=utf-8"
     assert "content-encoding" not in js.headers
-    assert js.content == built.assets["favicon.svg"].body
+    assert js.content == built.assets["js/main.js"].body
 
 
 @pytest.mark.parametrize(
