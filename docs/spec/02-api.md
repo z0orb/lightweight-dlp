@@ -46,7 +46,8 @@ Response `200`:
   "playlist_hint": { "id": "RDFUyIG3jXTwg", "is_mix": true },
   "kind": "video",
   "meta": { "id": "FUyIG3jXTwg", "title": "…", "channel": "…", "duration": 222,
-            "thumbnail": "https://i.ytimg.com/vi/FUyIG3jXTwg/mqdefault.jpg" },
+            "thumbnail": "https://i.ytimg.com/vi/FUyIG3jXTwg/mqdefault.jpg",
+            "artist": null, "track": null },
   "audio": [
     { "id": "a:orig:251", "label": "Opus · 160 kbps", "detail": "Original quality, no conversion",
       "ext": "opus", "size": 4089012, "size_estimated": false, "best": true, "group": "primary" },
@@ -82,6 +83,8 @@ Response `200`:
   by default). Otherwise `languages` is `[]` and `lang` is `null`. Phase 2: jobs take the chosen
   language as `options.lang` for converted audio and video rows (original-stream ids already name it).
 - `warnings`: up to 5 yt-dlp warnings, as plain strings.
+- `meta.artist` / `meta.track` (Phase 6): YouTube Music's fields when present, for the "Artist -
+  Title" name the save dialog suggests.
 - `kind: "playlist"` responses (Phase 7) add `playlist: {id, title, count, items:[{index,id,title,duration}]}`
   and use generic audio/video options.
 - Errors: `400 invalid_url` / `bad_request`, `422` for extraction failures (codes below) and for
@@ -93,26 +96,54 @@ Response `200`:
 Request:
 ```json
 { "probe_id": "p_9f2c…", "option_id": "a:orig:251",
-  "options": { "embed_meta": true, "embed_thumb": true, "lang": "de" } }
+  "options": { "embed_meta": true, "embed_thumb": true, "lang": "de",
+               "trim": { "start": 30, "end": 95.5 },
+               "sponsorblock": ["music_offtopic", "sponsor", "intro", "outro", "selfpromo"],
+               "filename_tpl": "%(artist,uploader).60B - %(track,title,id).100B",
+               "subtitles": { "langs": ["en", "de"], "mode": "embed" },
+               "split_chapters": false,
+               "argv": ["--embed-chapters", "--audio-quality", "0"],
+               "override_format": false } }
 ```
 - Send either `probe_id` (the download reuses the probe's info, no second extraction) or `url`
   (cleaned like a probe link; the worker extracts first and the job shows a `preparing` stage).
 - `option_id` must be one the video has: an `a:orig:<id>` format that exists, a conversion from
   the table, a `v:<height>:<container>` height that exists, or the file's own `v:best:<ext>`.
-- `options` (all optional): `embed_meta` / `embed_thumb` (booleans; default `true` for audio,
-  `false` for video; cover art is skipped where the container can't hold it: WAV, WebM) and `lang`
-  (an audio language code from the probe, used by converted audio and video rows; falls back to the
-  default track if missing). Unknown keys are `invalid_option`. Phase 6 adds `trim`,
-  `sponsorblock`, `filename_tpl`, `argv`; Phase 7 adds `items`.
+- `options` (all optional; unknown keys are `invalid_option`; Phase 7 adds `items`):
+  - `embed_meta` / `embed_thumb`: booleans; default `true` for audio, `false` for video; cover art
+    is skipped where the container can't hold it (WAV, WebM).
+  - `lang`: an audio language code from the probe, used by converted audio and video rows; falls
+    back to the default track if missing.
+  - `trim` (Phase 6): `{start, end}` in seconds, either may be `null`; `end` must come after
+    `start`, a `start` past the video's end is `invalid_option`. The whole file is downloaded and
+    cut afterwards (exact to the audio frame; video cuts land on a keyframe).
+  - `sponsorblock` (Phase 6): SponsorBlock categories to cut out (yt-dlp's names). The page sends
+    the five non-music ones.
+  - `filename_tpl` (Phase 6): a yt-dlp output template without folders; `.%(ext)s` is added when
+    missing. The page's presets: `%(artist,uploader).60B - %(track,title,id).100B` and
+    `%(channel,uploader).60B - %(title,id).100B`.
+  - `subtitles` (Phase 6, video only): `{langs: [1–10 codes], mode: "embed" | "file"}`; uploaded
+    subtitles, else YouTube's automatic ones. `file` writes SRT files next to the video.
+  - `split_chapters` (Phase 6): one file per chapter, named `NN - Chapter title.ext`; the whole
+    file is dropped once its chapters exist.
+  - `argv` (Phase 6): the user's yt-dlp flags, checked like `POST /api/options/validate`; any
+    problem is `422 invalid_option` with the flag and reason in `message`.
+  - `override_format` (Phase 6): the flags' format and conversion (`-f`, `-x`, `--remux-video`…)
+    replace the page's choice; otherwise they are ignored.
+- **Several files → one ZIP** (Phase 6): when the options make more than one file (`split_chapters`,
+  `subtitles.mode: "file"`, or flags that keep extra files such as `--write-info-json`, `-k`,
+  `--write-subs`), the job delivers a ZIP (stored, not compressed) named after the video,
+  `suggested_name` and `filename` end in `.zip`, and the parts are deleted once it is packed.
 
 Response `202`:
 ```json
 { "job_id": "j_Qm9…", "events_url": "/api/jobs/j_Qm9…/events",
   "file_url": "/api/jobs/j_Qm9…/file", "suggested_name": "Song title.opus" }
 ```
-`suggested_name` is yt-dlp's output template (`%(title,id).120B.%(ext)s`, valid on Windows)
-evaluated for the expected extension; `null` for `url` jobs (the title isn't known yet). The `ready`
-event's `filename` is the authoritative name.
+`suggested_name` is yt-dlp's output template (`%(title,id).120B.%(ext)s`, or `filename_tpl`, or the
+flags' `-o`; valid on Windows) evaluated for the expected extension; `null` for `url` jobs (the
+title isn't known yet) and when overriding flags make the extension unknown. The `ready` event's
+`filename` is the authoritative name.
 
 Errors: `400 bad_request` (neither or both of `probe_id`/`url`, malformed values), `400
 invalid_url`, `422 playlist_unsupported`, `404 probe_expired` (client re-probes),
@@ -254,11 +285,51 @@ export, a line that isn't a cookie, no cookies, over 1 MB, not text). `DELETE` �
 or `200 { "ok": false, "message": "…" }`. It fetches `https://www.youtube.com/generate_204` through
 the proxy with yt-dlp's own request handlers (15 s timeout). `422 invalid_proxy` without an address.
 
+### Options (Phase 6, ADR-0008)
+
+#### `GET /api/options/catalog`
+Every option of yt-dlp's parser (`ytdlp/catalog.py`), built on first request and kept per process:
+```json
+{ "version": "2026.12.12", "count": 323,
+  "groups": [ { "title": "Post-Processing Options",
+                "options": [ { "flags": ["--audio-quality"], "flag": "--audio-quality",
+                               "dest": "audioquality", "help": "…", "metavar": "QUALITY",
+                               "choices": null, "type": "text", "takes_value": true, "nargs": 1,
+                               "hidden": false, "denied": false, "reason": null } ] } ] }
+```
+- `type`: `bool` (no value), `text`, `int`, `float` or `choice` (`choices` lists them); `nargs` is
+  the number of values (up to 3). `hidden`: deprecated or help-less (yt-dlp's `SUPPRESSHELP`).
+- Options outside any group (deprecated spellings) form the last group, `Other (deprecated
+  spellings)`, so `count` matches the parser. Denied options carry the guard's `reason`.
+- `ETag: "<yt-dlp version>-<hash>"` (the hash covers the app's deny-list too), `Cache-Control:
+  no-cache`: the browser keeps it and revalidates; `If-None-Match` gets `304`. (An in-app yt-dlp
+  update changes the catalog under the same URL, so it isn't cached blindly.) Gzipped: ~18 KB.
+
+#### `POST /api/options/validate`
+`{ "argv": ["-x", "--audio-format", "mp3"], "override_format": false }` → `200`:
+```json
+{ "ok": true, "argv": ["--extract-audio", "--audio-format", "mp3"], "errors": [], "warnings": [],
+  "changes_format": true, "format_flags": ["--extract-audio", "--audio-format"], "ext": "mp3",
+  "extra_files": false,
+  "notes": ["--extract-audio, --audio-format: not used, because the format chosen on the page wins. …"] }
+```
+- `argv`: the flags in canonical spelling (abbreviations resolved, `-o` → `--output`); options a
+  preset alias (`-t mp3`) expands to aren't repeated.
+- `errors`: `{flag, message}` per problem: a denied option with its reason, an output template
+  outside the job folder, an unknown or ambiguous option, a bad value, a positional argument (the
+  link belongs in the link box), or options that would download nothing (`--simulate`, `-O`).
+- `warnings`: yt-dlp's own (deprecations, odd combinations). `notes`: what the page will do
+  differently (format flags ignored without `override_format`, a ZIP for extra files, `--output`
+  replacing the File name choice, `--download-sections` replacing Trim).
+- `changes_format` / `ext` / `extra_files` tell the page which extension the save dialog should
+  use (`ext: null` with an override → the browser asks at the end instead).
+- Limits: at most 200 arguments of 2000 characters. `400 bad_request` for a non-boolean
+  `override_format`.
+
 ### Later phases
 | Endpoint | Phase |
 |---|---|
 | `GET /login`, `POST /login`, `POST /logout` | P8 |
-| `GET /api/options/catalog` (ETag = yt-dlp version), `POST /api/options/validate` | P6 |
 | `GET /api/jobs/{id}/items/{n}/file`, `GET /api/jobs/{id}/zip` | P7 |
 
 ## Error codes
@@ -283,7 +354,7 @@ the proxy with yt-dlp's own request handlers (15 s timeout). `422 invalid_proxy`
 | `disk_full` | 507 | The server is low on disk space. | Try again later or free up space. |
 | `busy` | 503 | The server is busy getting other videos. | Try again in a moment. |
 | `probe_expired` | 404 | The video info has expired. | The page fetches it again automatically. |
-| `invalid_option` | 422 | That option isn't allowed. | See the reason next to the option. |
+| `invalid_option` | 422 | That option isn't allowed. (a denied flag: "This yt-dlp option isn't allowed: --exec: Runs commands on the server.") | See the reason next to the option. (flags: "Change it in “All yt-dlp options” (under More options).") |
 | `not_found` | 404 | This download doesn't exist. | Start the download again. |
 | `not_ready` | 409 | The file isn't ready yet. | Wait until the download has finished. |
 | `expired` | 410 | The file is no longer available. | Start the download again. |

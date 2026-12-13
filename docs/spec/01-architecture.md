@@ -111,13 +111,15 @@ ytdlp/             every yt-dlp touchpoint (ADR-0009)
   base.py          base YoutubeDL params, logger adapter, JS runtime / cache / proxy wiring
   probe.py         extract + sanitize + reduce
   formats.py       option list, size estimates, best selection
-  params.py        job spec → YoutubeDL params (output forced into the job folder)
+  params.py        job spec → YoutubeDL params (output forced into the job folder), More
+                   options, merging the user's checked flags (Phase 6)
   download.py      runs one download inside the worker: info.json → download_with_info_file,
-                   yt-dlp hooks → stage/progress/log reports
+                   yt-dlp hooks → stage/progress/log reports; several files → one ZIP (Phase 6)
   update.py        versions, PyPI check, pip command, reading a staged install's version (Phase 5)
   cookies.py       cookies.txt validation and storage (Phase 5)
   proxy.py         proxy address check, masking and test request (Phase 5)
-  catalog.py       option catalog from yt-dlp's parser (Phase 6)
+  guard.py         the option guard: user flags → checked params, deny-list (Phase 6)
+  catalog.py       option catalog from yt-dlp's parser, with the guard's reasons (Phase 6)
   errors.py        yt-dlp exception/message → error code mapping
 jobs/
   models.py        Job, JobState, Event
@@ -127,6 +129,7 @@ jobs/
 web/
   api.py           JSON endpoints
   system.py        /api/system/* endpoints (Phase 5)
+  options.py       /api/options/catalog and /api/options/validate (Phase 6)
   pages.py         index/login pages: assets read, hashed and gzipped once at startup, served
                    under /assets/<version>/ (one hash over the whole set, so the ES modules'
                    relative imports stay in one version); the icon sprite is inlined into the page
@@ -140,7 +143,8 @@ static/            index.html, login.html, app.css, favicon.svg, icons.svg (spri
                    js/main.js (boot, input, flow), state.js (state machine, preferences),
                    api.js (fetch, EventSource), ui.js (rendering), save.js (save dialog, fallback),
                    settings.js (Settings dialog; imported on first open, not part of the first
-                   load, Phase 5)
+                   load, Phase 5), more.js (More options, Phase 6), options.js (All yt-dlp
+                   options dialog; imported on first open, Phase 6)
 ```
 
 ## Format option IDs
@@ -165,6 +169,27 @@ With `options.lang`, converted audio uses `bestaudio[language=L]/bestaudio/best`
   `EmbedThumbnail` after) and tags (`FFmpegMetadata` with chapters) by default. Video: neither,
   unless `embed_meta` / `embed_thumb` are sent. Cover art is skipped for containers that can't
   hold it (WAV, WebM, unknown).
+
+**More options and user flags (Phase 6)** — what yt-dlp's own CLI would set:
+
+| Option | yt-dlp mapping |
+|---|---|
+| `filename_tpl` | `outtmpl.default` |
+| `trim` | `ModifyChapters(remove_ranges=[(0, start), (end, inf)])` on the downloaded file (stream copy). Not `download_ranges`: ffmpeg's copy from the remote stream starts at its previous seek point (measured: a 30–60 s trim came back 40 s long); the local cut is exact for audio (30.00 s) and faster too (6 s instead of 130 s) |
+| `sponsorblock` | `SponsorBlock(categories, when="after_filter")` + the same `ModifyChapters(remove_sponsor_segments)` |
+| `subtitles` | `writesubtitles`, `writeautomaticsub`, `subtitleslangs`; embed: `FFmpegEmbedSubtitle`; files: `FFmpegSubtitlesConvertor(format="srt", when="before_dl")` |
+| `split_chapters` | `FFmpegSplitChapters`, `outtmpl.chapter = "%(section_number)02d - %(section_title,title).110B.%(ext)s"`; a last postprocessor deletes the whole file once chapters exist |
+| `argv` | `guard.check()` → changed params + postprocessors, merged: `SERVER_KEYS` never taken; format keys and `FFmpegExtractAudio`/`VideoRemuxer`/`VideoConvertor` only with `override_format` (then they replace the page's conversion); a postprocessor the page already has is kept as the page set it, except the cut (`ModifyChapters`, `SponsorBlock`), whose removals are combined; `--download-sections` replaces Trim; `-o` names the file |
+
+Postprocessors are sorted into yt-dlp's CLI order (`params.PP_ORDER`, from `get_postprocessors`).
+Postprocessors that run before the download (SponsorBlock, MetadataParser, converters) don't move a
+job to `processing`: the tracker waits for the first finished download. With the user's `-v`, the
+job log shows yt-dlp's debug lines too.
+
+**Several files.** When `split_chapters`, subtitle files or flags that keep extra files are on
+(`params.is_multi_file`, known before the job starts), the worker packs every file in the job folder
+(except `info.json` and unfinished parts) into a stored ZIP named after the video and deletes the
+parts. Playlists (Phase 7) stream their ZIP instead.
 
 **Size estimates**
 - Original streams: `filesize`, else `filesize_approx`, else `abr × duration / 8` (estimated).

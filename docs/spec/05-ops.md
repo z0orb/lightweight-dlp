@@ -86,6 +86,19 @@ then `docker compose -f deploy/compose.yaml up -d`. Settings → PO-token provid
 address and the plugin version. To turn it off: remove the two lines,
 `docker compose -f deploy/compose.yaml --profile pot rm -sf pot-provider`, and `up -d` again.
 
+### Option catalog (Phase 6)
+
+`python -m ldlp dump-options [-o FILE] [--pretty]` prints the catalog the "All yt-dlp options"
+dialog shows (every option of the yt-dlp in use, with the deny-list's reasons), e.g. to see what a
+yt-dlp update added. In the container (Git Bash needs `MSYS_NO_PATHCONV=1` for the path):
+
+```
+docker exec lightweight-dlp-ldlp-1 python -m ldlp dump-options -o /data/cache/catalog.json
+```
+
+The server itself builds it in memory on the first request (~8 ms); a yt-dlp update restarts the
+process, so it can't go stale.
+
 ## Server mode — deployment topology (Phase 9, VPS track)
 
 ```
