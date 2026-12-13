@@ -29,9 +29,18 @@ from ldlp.jobs import worker
 from ldlp.jobs.janitor import Janitor, free_disk, remove_tree
 from ldlp.jobs.models import FLOW, Job, JobState
 from ldlp.urls import site_name
+from ldlp.ytdlp import guard
 from ldlp.ytdlp.download import INFO_FILE
 from ldlp.ytdlp.errors import ERRORS, LdlpError
-from ldlp.ytdlp.params import JobOptions, check_option, final_ext, parse_option, suggested_name
+from ldlp.ytdlp.params import (
+    JobOptions,
+    check_option,
+    check_options,
+    job_ext,
+    name_template,
+    parse_option,
+    suggested_name,
+)
 from ldlp.ytdlp.probe import ProbeService
 
 log = logging.getLogger("ldlp.jobs")
@@ -124,6 +133,11 @@ class JobManager:
             raise LdlpError("restarting")
         option = parse_option(option_id)
         job_options = JobOptions.from_json(options)
+        # The user's yt-dlp flags: checked here so a bad one is refused at once (the worker
+        # checks them again when it builds its params).
+        user = None
+        if job_options.argv:
+            user = await asyncio.to_thread(guard.require, list(job_options.argv))
         info = None
         if probe_id is not None:
             info = self._probe.get_info(probe_id)
@@ -132,6 +146,7 @@ class JobManager:
             check_option(option, info)
         elif url is None:
             raise LdlpError("bad_request", "send probe_id or url")
+        check_options(option, job_options, info)
         self._check_disk()
 
         job_id = new_job_id()
@@ -147,7 +162,9 @@ class JobManager:
         )
         self.jobs[job_id] = job  # registered first, so the janitor never sees an orphan folder
         try:
-            job.suggested_name = await asyncio.to_thread(self._prepare_job_dir, job, info, option)
+            job.suggested_name = await asyncio.to_thread(
+                self._prepare_job_dir, job, info, option, user
+            )
         except BaseException:
             self.jobs.pop(job_id, None)
             await asyncio.to_thread(remove_tree, job.dir)
@@ -459,13 +476,16 @@ class JobManager:
         if free < self.settings.min_free_disk:
             raise LdlpError("disk_full", f"{free} bytes free, {self.settings.min_free_disk} needed")
 
-    def _prepare_job_dir(self, job: Job, info: dict[str, Any] | None, option) -> str | None:
+    def _prepare_job_dir(
+        self, job: Job, info: dict[str, Any] | None, option, user: guard.Checked | None
+    ) -> str | None:
         job.dir.mkdir(parents=True)
         if info is None:
             return None
         with (job.dir / INFO_FILE).open("w", encoding="utf-8") as file:
             json.dump(info, file, separators=(",", ":"))
-        return suggested_name(info, final_ext(option, info))
+        ext = job_ext(option, job.options, info, user)
+        return suggested_name(info, ext, name_template(job.options, user))
 
 
 _GONE = object()

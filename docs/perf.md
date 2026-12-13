@@ -34,6 +34,24 @@ the budgets are checked against the working set (spec updated in Phase 4).
 Don't use `memory.reclaim` to strip the page cache: it pushes the app's own memory into swap too
 (anon fell from 65 MB to 0.3 MB in a test), so the result is meaningless.
 
+## Phase 6 — advanced options (2026-12-13)
+
+Two runs of `measure_container.py`, same setup as Phase 5 (yt-dlp 2026.12.12 from `/data/pylib`),
+after Phase 6's server code (option guard, catalog, More options).
+
+| Measure | Value | Budget |
+|---|---|---|
+| **Idle after one probe, working set** (NFR-P1) | **68.0 MB** (`docker stats` 65.0 MiB) | ≤ 80 MB ✅ |
+| **Job peak, working set** (`a:mp3:320`, NFR-P2) | **159.8 / 175.8 MB**, no OOM kill | ≤ 300 MB ✅ |
+| Idle after the job | 131–135 MB (forkserver + resource tracker) | — |
+| Cold probe (first / another video) | 6.0 s / 5.2 s | — |
+| Cached probe | 4.9 ms | < 50 ms ✅ |
+| Job: created → running / → ready | 0.1 s / 7.2–8.6 s | — |
+| After opening the options dialog (catalog + 3 validations), fresh container | 67.8 → **68.3 MB** | — |
+| First page load (`scripts/check_budget.py`, gzip -6) | **22.8 KB** (`more.js` 2.6 KB added; `options.js` and the 18 KB catalog load on first open) | ≤ 30 KB ✅ |
+| Catalog build / `POST /api/options/validate` | ~8 ms once / 3–12 ms | — |
+| Search over all 323 options, including re-layout (built-in browser) | ≤ 2.5 ms (27 searches) | < 16 ms ✅ |
+
 ## Phase 5 — after the in-app update (2026-12-13)
 
 One run, same setup as Phase 4, after Phase 5's server code (Settings service) and with yt-dlp

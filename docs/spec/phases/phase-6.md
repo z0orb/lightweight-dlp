@@ -10,21 +10,25 @@ guard), `02-api.md`, ADR-0008.
 
 In:
 - `ytdlp/catalog.py` — walk `yt_dlp.options.create_parser()` option groups and options; emit JSON
-  `{version, groups:[{title, options:[{flags, dest, help, metavar, choices, type, takes_value, denied, reason}]}]}`;
-  cache in `/data/cache/catalog-<yt-dlp version>.json`; `python -m ldlp dump-options`.
-- `GET /api/options/catalog` with `ETag` = yt-dlp version and long caching.
+  `{version, count, groups:[{title, options:[{flags, flag, dest, help, metavar, choices, type, takes_value, nargs, hidden, denied, reason}]}]}`;
+  kept in memory per process (built in ~8 ms; a yt-dlp update restarts the process);
+  `python -m ldlp dump-options` writes it to a file on request.
+- `GET /api/options/catalog` with `ETag` from the yt-dlp version, revalidated (`no-cache` → `304`).
 - `POST /api/options/validate {argv}` → `yt_dlp.parse_options(argv)` + deny-list → normalized argv or
   per-option errors.
-- Option guard in `ytdlp/params.py`: user argv → YoutubeDL params, deny-list enforced, server-controlled
-  keys always overwritten. UI-chosen format/conversion wins over conflicting raw options unless the
+- Option guard in `ytdlp/guard.py` (merge in `ytdlp/params.py`): user argv → YoutubeDL params,
+  deny-list enforced before anything is processed, server-controlled keys always overwritten. UI-chosen format/conversion wins over conflicting raw options unless the
   user enables "Let advanced options override the format".
 - **Curated "More options"** under the format list (≤ 6 controls):
   1. Cover art & metadata (on by default)
-  2. Trim: start / end time (`download_sections`)
+  2. Trim: start / end time (cut from the downloaded file with ModifyChapters: `download_sections`
+     started up to ~10 s early with stream copy)
   3. Remove non-music parts (SponsorBlock remove: `music_offtopic`, `sponsor`, `intro`, `outro`, `selfpromo`)
   4. File name: presets (`Title`, `Artist - Title`, `Channel - Title`) + custom template
   5. Subtitles (video only): languages, embed or separate file
   6. Split by chapters
+
+  Several files (split, subtitle files, flags that keep extra files) are delivered as one ZIP.
 - **"All yt-dlp options" dialog:** lazy-loaded catalog, client-side search over flags and help text,
   typed inputs (boolean / text / number / choice), selected options as removable chips, raw-flags box
   (split like a shell, validated live), named presets in localStorage, Reset.

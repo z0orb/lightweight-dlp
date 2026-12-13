@@ -40,6 +40,13 @@ your network can reach it; there is no login in this mode.
   goes back.
 - **Cookies and proxy:** also in ⚙ Settings: upload a `cookies.txt` (from a throwaway account) for
   age-restricted videos and bot checks, or set an `http://` / `socks5://` proxy and test it.
+- **More options** (under the formats): cover art & tags, trim, remove non-music parts
+  (SponsorBlock), file name style, subtitles (video), split by chapters. Several files come as one
+  ZIP.
+- **All yt-dlp options** (in More options): every yt-dlp option, searchable, with presets and a box
+  for raw flags, checked as you type. Options that could run commands or touch files outside the
+  download (`--exec`, `-o /path`, `--config-locations`, …) are turned off, each with the reason;
+  `python -m ldlp dump-options` lists them all.
 - Files go wherever your browser saves them. The container keeps only its cache and settings in
   the `ldlp-data` volume.
 

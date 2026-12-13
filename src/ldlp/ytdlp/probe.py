@@ -189,6 +189,9 @@ class ProbeService:
                 "id": video_id,
                 "title": info.get("title"),
                 "channel": info.get("channel") or info.get("uploader"),
+                # for the "Artist - Title" file name the save dialog suggests (Phase 6)
+                "artist": info.get("artist") or next(iter(info.get("artists") or []), None),
+                "track": info.get("track"),
                 "duration": info.get("duration"),
                 "thumbnail": thumbnail,
             },

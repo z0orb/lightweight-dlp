@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from conftest import load_fixture
-from ldlp.ytdlp import params
+from ldlp.ytdlp import guard, params
 from ldlp.ytdlp.errors import LdlpError
 from ldlp.ytdlp.formats import VIDEO_FORMAT, VIDEO_FORMAT_WEBM
 from ldlp.ytdlp.params import JobOptions, build_plan, check_option, final_ext, parse_option
@@ -291,7 +291,8 @@ def test_job_options_from_json():
         ({"embed_thumb": 1}, "bad_request"),
         ({"lang": "de]/best"}, "bad_request"),
         ({"lang": 5}, "bad_request"),
-        ({"argv": ["--exec", "x"]}, "invalid_option"),
+        ({"argv": "--exec x"}, "bad_request"),
+        ({"surprise": True}, "invalid_option"),
     ],
 )
 def test_job_options_reject_bad_values(raw, code):
@@ -315,3 +316,247 @@ def test_suggested_name_is_valid_on_windows():
 def test_suggested_name_is_cut_to_120_bytes():
     name = params.suggested_name({"id": "x", "title": "é" * 200}, "mp3")
     assert len(name.removesuffix(".mp3").encode()) <= 120
+
+
+# --- More options (Phase 6) --------------------------------------------------------------------
+
+
+def test_more_options_from_json():
+    options = JobOptions.from_json(
+        {
+            "trim": {"start": 0, "end": 90},
+            "sponsorblock": ["sponsor", "music_offtopic", "sponsor"],
+            "filename_tpl": "%(artist,uploader)s - %(title)s",
+            "subtitles": {"langs": ["en", "de", "en"], "mode": "embed"},
+            "split_chapters": False,
+            "argv": ["-v"],
+            "override_format": True,
+        }
+    )
+    assert options == JobOptions(
+        trim_start=None,  # 0 is the start anyway
+        trim_end=90.0,
+        sponsorblock=("music_offtopic", "sponsor"),
+        filename_tpl="%(artist,uploader)s - %(title)s.%(ext)s",
+        subs_langs=("en", "de"),
+        subs_mode="embed",
+        argv=("-v",),
+        override_format=True,
+    )
+    assert JobOptions.from_json({"filename_tpl": params.OUTTMPL}).filename_tpl is None
+
+
+@pytest.mark.parametrize(
+    ("raw", "code"),
+    [
+        ({"trim": [1, 2]}, "bad_request"),
+        ({"trim": {"start": "1:00"}}, "bad_request"),
+        ({"trim": {"start": True}}, "bad_request"),
+        ({"trim": {"start": float("nan")}}, "bad_request"),
+        ({"trim": {"start": -1}}, "invalid_option"),
+        ({"trim": {"start": 30, "end": 30}}, "invalid_option"),
+        ({"trim": {"start": 1, "middle": 2}}, "bad_request"),
+        ({"sponsorblock": "sponsor"}, "bad_request"),
+        ({"sponsorblock": ["ads"]}, "invalid_option"),
+        ({"filename_tpl": 5}, "bad_request"),
+        ({"filename_tpl": "/etc/%(title)s"}, "invalid_option"),
+        ({"filename_tpl": "sub/%(title)s"}, "invalid_option"),
+        ({"filename_tpl": "../%(title)s"}, "invalid_option"),
+        ({"subtitles": {"langs": ["en"], "mode": "burn"}}, "bad_request"),
+        ({"subtitles": {"langs": [], "mode": "embed"}}, "invalid_option"),
+        ({"subtitles": {"langs": ["all"], "mode": "file"}}, "invalid_option"),
+        ({"subtitles": {"langs": ["en]"], "mode": "file"}}, "invalid_option"),
+        ({"split_chapters": "yes"}, "bad_request"),
+        ({"override_format": 1}, "bad_request"),
+    ],
+)
+def test_more_options_reject_bad_values(raw, code):
+    with pytest.raises(LdlpError) as caught:
+        JobOptions.from_json(raw)
+    assert caught.value.code == code
+
+
+def test_trim_cuts_the_downloaded_file():
+    plan = plan_for("a:orig:251", trim_start=30.0, trim_end=95.5)
+    assert "download_ranges" not in plan.params  # a whole download, cut exactly afterwards
+    modify = pp(plan, "ModifyChapters")
+    assert modify["remove_ranges"] == [(0.0, 30.0), (95.5, float("inf"))]
+    assert modify["remove_sponsor_segments"] == set()
+    assert plan.labels["ModifyChapters"] == "Trimming"
+    assert pp(plan_for("a:orig:251", trim_start=30.0), "ModifyChapters")["remove_ranges"] == [
+        (0.0, 30.0)
+    ]
+    assert pp(plan_for("a:orig:251", trim_end=10.0), "ModifyChapters")["remove_ranges"] == [
+        (10.0, float("inf"))
+    ]
+    assert "ModifyChapters" not in pp_keys(plan_for("a:orig:251"))
+
+
+def test_trim_and_sponsorblock_share_one_cut():
+    plan = plan_for("a:mp3:320", trim_end=60.0, sponsorblock=("sponsor",))
+    assert pp_keys(plan).count("ModifyChapters") == 1
+    modify = pp(plan, "ModifyChapters")
+    assert modify["remove_ranges"] == [(60.0, float("inf"))]
+    assert modify["remove_sponsor_segments"] == {"sponsor"}
+    assert plan.labels["ModifyChapters"] == "Trimming and removing non-music parts"
+
+
+def test_sponsorblock_adds_both_postprocessors_in_order():
+    plan = plan_for("a:mp3:320", sponsorblock=("music_offtopic", "sponsor"))
+    assert pp_keys(plan) == [
+        "SponsorBlock",
+        "FFmpegThumbnailsConvertor",
+        "FFmpegExtractAudio",
+        "ModifyChapters",
+        "FFmpegMetadata",
+        "EmbedThumbnail",
+    ]
+    assert pp(plan, "SponsorBlock")["categories"] == {"music_offtopic", "sponsor"}
+    assert pp(plan, "SponsorBlock")["when"] == "after_filter"
+    assert pp(plan, "ModifyChapters")["remove_sponsor_segments"] == {"music_offtopic", "sponsor"}
+    assert plan.labels["ModifyChapters"] == "Removing non-music parts"
+
+
+def test_subtitles_embedded_or_as_files():
+    embed = plan_for("v:360:mp4", subs_langs=("en",), subs_mode="embed")
+    assert embed.params["writesubtitles"] is True
+    assert embed.params["writeautomaticsub"] is True
+    assert embed.params["subtitleslangs"] == ["en"]
+    assert "FFmpegEmbedSubtitle" in pp_keys(embed)
+    assert embed.ext == "mp4"
+    assert not embed.multi_file
+    files = plan_for("v:360:mp4", subs_langs=("en", "de"), subs_mode="file")
+    assert pp(files, "FFmpegSubtitlesConvertor") == {
+        "key": "FFmpegSubtitlesConvertor",
+        "format": "srt",
+        "when": "before_dl",
+    }
+    assert files.multi_file
+    assert files.ext == "zip"
+
+
+def test_subtitles_are_refused_for_audio():
+    with pytest.raises(LdlpError) as caught:
+        params.check_options(
+            parse_option("a:mp3:320"), JobOptions(subs_langs=("en",), subs_mode="file"), MUSIC
+        )
+    assert caught.value.code == "invalid_option"
+
+
+def test_trim_start_past_the_end_is_refused():
+    option = parse_option("a:mp3:320")
+    params.check_options(option, JobOptions(trim_start=MUSIC["duration"] - 1), MUSIC)
+    with pytest.raises(LdlpError):
+        params.check_options(option, JobOptions(trim_start=MUSIC["duration"]), MUSIC)
+    params.check_options(
+        option, JobOptions(trim_start=10_000.0), None
+    )  # unknown: the worker checks
+
+
+def test_split_chapters():
+    plan = plan_for("a:orig:251", split_chapters=True)
+    assert pp_keys(plan)[-1] == "FFmpegSplitChapters"
+    assert plan.params["outtmpl"]["chapter"] == params.CHAPTER_OUTTMPL
+    assert plan.multi_file
+    assert plan.drop_unsplit
+    assert plan.ext == "zip"
+
+
+def test_filename_template():
+    tpl = "%(channel,uploader)s - %(title)s.%(ext)s"
+    plan = plan_for("a:mp3:320", filename_tpl=tpl)
+    assert plan.params["outtmpl"]["default"] == tpl
+    assert plan.template == tpl
+    name = params.suggested_name(MUSIC, "mp3", tpl)
+    assert name == f"{MUSIC['channel']} - {MUSIC['title']}.mp3"
+
+
+def test_postprocessor_order_matches_yt_dlp():
+    plan = plan_for(
+        "v:360:mkv",
+        embed_meta=True,
+        embed_thumb=True,
+        sponsorblock=("sponsor",),
+        subs_langs=("en",),
+        subs_mode="embed",
+        split_chapters=True,
+    )
+    keys = pp_keys(plan)
+    assert keys == sorted(keys, key=params.PP_ORDER.index)
+
+
+# --- the user's flags (guard + merge) ----------------------------------------------------------
+
+
+def user_plan(option_id: str, argv: list[str], **options):
+    user = guard.require(argv)
+    option = parse_option(option_id)
+    return build_plan(option, JobOptions(argv=tuple(argv), **options), JOB_DIR, MUSIC, user)
+
+
+def test_user_flags_are_merged():
+    plan = user_plan(
+        "a:mp3:320", ["--embed-chapters", "-N", "4", "--parse-metadata", "title:%(artist)s"]
+    )
+    assert plan.params["concurrent_fragment_downloads"] == 4
+    assert pp_keys(plan)[0] == "MetadataParser"
+    assert pp(plan, "FFmpegExtractAudio")["preferredcodec"] == "mp3"
+
+
+def test_page_format_wins_unless_override():
+    argv = ["-f", "worstaudio", "-x", "--audio-format", "flac"]
+    plan = user_plan("a:mp3:320", argv)
+    assert plan.params["format"] == "bestaudio/best"
+    assert pp(plan, "FFmpegExtractAudio")["preferredcodec"] == "mp3"
+    assert plan.ext == "mp3"
+    over = user_plan("a:mp3:320", argv, override_format=True)
+    assert over.params["format"] == "worstaudio"
+    assert pp(over, "FFmpegExtractAudio")["preferredcodec"] == "flac"
+    assert [k for k in pp_keys(over) if k == "FFmpegExtractAudio"] == ["FFmpegExtractAudio"]
+    assert over.ext == "flac"
+    assert user_plan("a:orig:251", ["-f", "ba"], override_format=True).ext is None
+
+
+def test_server_keys_are_never_taken_from_flags():
+    checked = guard.check(["--quiet", "--no-progress"])
+    checked.params.update({"paths": {"home": "/"}, "cookiefile": "/x", "noplaylist": False})
+    plan = build_plan(parse_option("a:mp3:320"), JobOptions(), JOB_DIR, MUSIC, checked)
+    assert plan.params["paths"] == {"home": str(JOB_DIR), "temp": str(JOB_DIR)}
+    for key in ("cookiefile", "noplaylist", "quiet", "noprogress"):
+        assert key not in plan.params
+
+
+def test_user_output_template_names_the_file():
+    plan = user_plan("a:mp3:320", ["-o", "%(id)s.%(ext)s"])
+    assert plan.params["outtmpl"]["default"] == "%(id)s.%(ext)s"
+    assert plan.template == "%(id)s.%(ext)s"
+
+
+def test_user_flags_that_keep_files_make_a_zip():
+    plan = user_plan("a:mp3:320", ["--write-info-json"])
+    assert plan.multi_file
+    assert plan.ext == "zip"
+    assert not plan.drop_unsplit
+
+
+def test_page_cut_and_flag_cut_combine():
+    plan = user_plan(
+        "a:mp3:320",
+        ["--sponsorblock-remove", "intro", "--remove-chapters", "Ad", "--force-keyframes-at-cuts"],
+        trim_end=60.0,
+        sponsorblock=("sponsor",),
+    )
+    assert pp_keys(plan).count("ModifyChapters") == 1
+    assert pp_keys(plan).count("SponsorBlock") == 1
+    cut = pp(plan, "ModifyChapters")
+    assert cut["remove_sponsor_segments"] == {"sponsor", "intro"}
+    assert [p.pattern for p in cut["remove_chapters_patterns"]] == ["Ad"]
+    assert cut["remove_ranges"] == [(60.0, float("inf"))]
+    assert cut["force_keyframes"] is True
+    assert pp(plan, "SponsorBlock")["categories"] == {"sponsor", "intro"}
+
+
+def test_download_sections_replace_the_trim():
+    plan = user_plan("a:mp3:320", ["--download-sections", "*0:10-0:20"], trim_start=5.0)
+    assert pp(plan, "ModifyChapters")["remove_ranges"] == []
+    assert plan.params["download_ranges"].ranges == [[10, 20]]

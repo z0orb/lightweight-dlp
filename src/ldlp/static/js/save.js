@@ -13,6 +13,7 @@ const TYPES = {
   mp4: 'video/mp4',
   mkv: 'video/x-matroska',
   webm: 'video/webm',
+  zip: 'application/zip',
 };
 
 /** Is the save dialog available up front (Chromium on a secure origin)? */

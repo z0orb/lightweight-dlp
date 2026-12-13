@@ -1,6 +1,6 @@
 # 04 — Security
 
-Status: **Accepted** (2026-12-12). Controls are built in Phase 8, except the option guard (Phase 6)
+Status: **Accepted** (2026-12-12). Controls are built in Phase 8, except the option guard (Phase 6, built)
 and cookies storage and the updater (Phase 5).
 
 ## Threat model
@@ -70,16 +70,38 @@ requests to `127.0.0.1`, through CSRF or DNS rebinding. Controls:
 - Residual risk: redirects followed by yt-dlp's generic extractor. Accepted because every request is
   authenticated.
 
-### yt-dlp option guard (Phase 6)
-The server always controls: output template and paths, cookie file, logger, progress/postprocessor
-hooks, cache dir, ffmpeg location. User-supplied options are parsed with `yt_dlp.parse_options()`
-and rejected if they include any of:
+### yt-dlp option guard (Phase 6, `ytdlp/guard.py`)
+The server always controls: output paths, cookie file, logger, progress/postprocessor hooks, cache
+dir, ffmpeg location, proxy, JS runtime, `windowsfilenames`, `noplaylist`, `quiet`/`noprogress`
+(`params.SERVER_KEYS`: overwritten whatever the flags say). User-supplied flags are checked in two
+passes:
 
-`--exec`, `--exec-before-download` (and any `--exec*`), `-o/--output` or `-P/--paths` outside the job
-folder, `--config-locations`, `--ignore-config` overrides that load other configs, `-a/--batch-file`,
-`--load-info-json`, `--cookies`, `--cookies-from-browser`, `--plugin-dirs`, `--ffmpeg-location`,
-`--print-to-file`, `--download-archive`, `--cache-dir`, `--netrc`, `--netrc-location`, `--netrc-cmd`,
-`-U/--update`, `--update-to`, `--alias`, `--write-*` options that write outside the job folder.
+1. **Before anything is parsed for real:** yt-dlp's own parser reads the flags with every option
+   wrapped, so the guard sees each option used, by its real name: abbreviations (`--exe…`), the
+   `--opt=value` form and the options a preset alias (`-t mp3`) expands to. A denied option is
+   refused *instead of being processed*, so `--version` prints nothing and doesn't exit, and
+   `--config-locations` reads no file. Every output template (`-o` and `-o TYPE:`) must be
+   relative and without `..` (field values and fallback texts are sanitized by yt-dlp itself:
+   a `/` in a title becomes `⧸`). Positional arguments are refused.
+2. Only then `yt_dlp.parse_options(argv)` turns them into params (config files are skipped because
+   the arguments are given explicitly); flags that would download nothing (`--simulate`, `-O`,
+   `--skip-download`) are refused. Only params that differ from `parse_options([])` are kept.
+
+Denied (by yt-dlp's `dest`, so every spelling and its `--no-…` twin is covered):
+
+| Why | Options |
+|---|---|
+| Runs commands or other programs | `--exec`, `--exec-before-download`, `--use-postprocessor` (can load `Exec`), `--downloader`, `--downloader-args`, `--postprocessor-args`/`--ppa` (raw ffmpeg arguments can read or write any file), `--netrc-cmd` |
+| Reads files on the server | `--config-locations`, `-a/--batch-file`, `--load-info-json`, `--load-pages`, `--netrc`, `--netrc-location`, `--client-certificate*`, `--enable-file-urls` |
+| Loads code | `--plugin-dirs`, `--js-runtimes`, `--remote-components`, `--alias` (by flag) |
+| Writes outside the job folder | `-P/--paths`, `--print-to-file`, `--download-archive`, `--write-pages`, `--cache-dir`, `--rm-cache-dir` |
+| Managed in Settings | `--cookies`, `--cookies-from-browser`, `-U/--update`, `--update-to`, `--proxy` (the probe's stream links only work from the address that fetched them) |
+| Nothing to download | `-h`, `--version` (by flag), `-F`, `--list-*`, `--ap-list-mso`, `--extractor-descriptions` |
+| Always on | `--no-windows-filenames` (by flag) |
+
+`--max-filesize` can only lower the server's limit; `--extractor-args` are merged with the server's
+(the PO-token provider's stay). The worker checks the flags again before it builds its params, and
+the finished file must still lie inside the job folder.
 
 Denied options are shown disabled in the catalog with the reason.
 

@@ -12,7 +12,7 @@ from starlette.routing import Route
 from ldlp.config import Settings
 from ldlp.jobs.manager import JobManager
 from ldlp.system import SystemService
-from ldlp.web import api, pages, system
+from ldlp.web import api, options, pages, system
 from ldlp.web.security import LocalSafety
 from ldlp.ytdlp.probe import ProbeService
 
@@ -54,6 +54,8 @@ def create_app(
             Route("/api/jobs/{job_id}", api.delete_job, methods=["DELETE"]),
             Route("/api/jobs/{job_id}/events", api.job_events, methods=["GET"]),
             Route("/api/jobs/{job_id}/file", api.job_file, methods=["GET"]),
+            Route("/api/options/catalog", options.get_catalog, methods=["GET"]),
+            Route("/api/options/validate", options.validate, methods=["POST"]),
             Route("/api/system", system.info, methods=["GET"]),
             Route("/api/system/settings", system.get_settings, methods=["GET"]),
             Route("/api/system/settings", system.put_settings, methods=["PUT"]),

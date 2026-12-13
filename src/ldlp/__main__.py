@@ -125,6 +125,21 @@ def _serve(args: argparse.Namespace) -> int:
     return restart.exit_code()
 
 
+def _dump_options(args: argparse.Namespace) -> int:
+    import json
+
+    from ldlp.ytdlp import catalog  # after use_pylib: the catalog of the yt-dlp in use
+
+    text = json.dumps(catalog.build(), ensure_ascii=False, indent=1 if args.pretty else None)
+    if args.output:
+        Path(args.output).write_text(text + "\n", encoding="utf-8")
+        print(f"{args.output}: {catalog.parser_option_count()} options", file=sys.stderr)
+    else:
+        sys.stdout.reconfigure(encoding="utf-8")
+        print(text)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="ldlp", description="lightweight-dlp web GUI for yt-dlp")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -142,6 +157,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     serve.add_argument("--no-access-log", action="store_true", help="don't log every request")
     serve.set_defaults(handler=_serve)
+
+    dump = commands.add_parser("dump-options", help="print yt-dlp's option catalog as JSON")
+    dump.add_argument("-o", "--output", help="write to this file instead of standard output")
+    dump.add_argument("--pretty", action="store_true", help="indent the JSON")
+    dump.set_defaults(handler=_dump_options)
     return parser
 
 

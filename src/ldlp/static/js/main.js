@@ -1,6 +1,7 @@
 // Boot and the primary flow: link → probe → choose → download → progress → done.
 
 import * as api from './api.js';
+import * as more from './more.js';
 import * as save from './save.js';
 import { audioKind, go, isBusy, loadPrefs, onChange, savePrefs, state } from './state.js';
 import * as ui from './ui.js';
@@ -70,6 +71,7 @@ function showProbe(probe) {
   if (cleaned) el.linkStatus.lastChild.append(' (removed playlist & tracking parts)');
   ui.media(probe.meta);
   ui.languages(probe.languages, probe.lang);
+  more.clearTrim();
   ui.log(`Found “${probe.meta.title}” — ${probe.audio.length} audio and ${probe.video.length} video options`);
   for (const warning of probe.warnings) ui.log(warning, 'warning');
 
@@ -109,10 +111,18 @@ function renderFormats() {
   }
   ctx.selected[ctx.type] = id;
   ui.rows(options, id);
-  ui.downloadLabel(ctx.type, options.find((o) => o.id === id));
+  more.setType(ctx.type); // updates the Download label through onMoreChange
 }
 
 const selectedOption = () => currentOptions().find((o) => o.id === ctx.selected[ctx.type] && !o.disabled);
+
+/** The Download label, with the size scaled down by a trim. */
+function labelDownload() {
+  if (!ctx.probe || !['ready', 'error'].includes(state())) return;
+  const option = selectedOption();
+  const f = more.sizeFactor(ctx.probe.meta.duration);
+  ui.downloadLabel(ctx.type, option && f < 1 && option.size != null ? { ...option, size: option.size * f, size_estimated: true } : option);
+}
 
 async function changeLang(lang) {
   const seq = ++probeSeq;
@@ -142,14 +152,20 @@ async function startDownload() {
   if (!['ready', 'error'].includes(state()) || !ctx.probe) return;
   const option = selectedOption();
   if (!option) return;
+  const extra = more.payload();
+  if (extra.error) {
+    extra.focus.focus();
+    return;
+  }
+  const ext = more.ext(option.ext); // "zip" for several files; null when only the server knows
   const run = ++ctx.run;
-  savePrefs(ctx.type === 'audio' ? { type: 'audio', audio: audioKind(option) } : { type: 'video', container: ctx.container });
-  Object.assign(ctx, { option, job: null, handle: null, stream: null, mode: save.canPick() ? 'picker' : 'fallback' });
+  savePrefs({ ...(ctx.type === 'audio' ? { type: 'audio', audio: audioKind(option) } : { type: 'video', container: ctx.container }), ...more.prefs() });
+  Object.assign(ctx, { option, job: null, handle: null, stream: null, mode: save.canPick() && ext ? 'picker' : 'fallback' });
 
   if (ctx.mode === 'picker') {
     if (!go('saving')) return;
     el.downloadText.textContent = 'Choose where to save…';
-    const result = await save.pick(save.fileName(ctx.probe.meta.title, option.ext), option.ext);
+    const result = await save.pick(save.fileName(more.name(ctx.probe.meta), ext), ext);
     if (run !== ctx.run) return;
     if (result.cancelled) {
       go('ready');
@@ -175,8 +191,9 @@ async function startDownload() {
   ui.log(`Download: ${option.label} (${option.id})`);
   el.cancel.focus();
 
-  const body = { probe_id: ctx.probe.probe_id, option_id: option.id };
-  if (ctx.probe.lang && !option.id.startsWith('a:orig:')) body.options = { lang: ctx.probe.lang };
+  const body = { probe_id: ctx.probe.probe_id, option_id: option.id, options: extra.options };
+  if (ctx.probe.lang && !option.id.startsWith('a:orig:')) body.options.lang = ctx.probe.lang;
+  if (extra.options.argv) ui.log(`yt-dlp options: ${extra.options.argv.join(' ')}`);
   let job;
   try {
     try {
@@ -384,6 +401,20 @@ async function checkForUpdates(retries = 3) {
   }
 }
 
+// --- all yt-dlp options (Phase 6): the dialog's module and the catalog load on first use ---------
+
+let optionsDialog = null;
+
+async function openOptions() {
+  try {
+    optionsDialog ??= await import('./options.js');
+  } catch (err) {
+    ui.log(`Couldn't open the options: ${err.message}`, 'error');
+    return;
+  }
+  optionsDialog.open(more.advanced(), (next) => more.setAdvanced(next));
+}
+
 // --- input --------------------------------------------------------------------------------------
 
 function reset() {
@@ -437,7 +468,7 @@ function boot() {
       renderFormats();
     } else if (name === 'format') {
       ctx.selected[ctx.type] = value;
-      ui.downloadLabel(ctx.type, selectedOption());
+      labelDownload();
     }
   });
   el.lang.addEventListener('change', () => changeLang(el.lang.value));
@@ -448,6 +479,8 @@ function boot() {
   el.copyLog.addEventListener('click', () => ui.copyLog(el.copyLog));
   el.errCopy.addEventListener('click', () => ui.copyLog(el.errCopy));
   el.settingsOpen.addEventListener('click', () => openSettings());
+  more.allButton.addEventListener('click', openOptions);
+  more.init(loadPrefs(), labelDownload);
   el.errSettings.addEventListener('click', () => openSettings(el.errSettings.dataset.section));
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !document.querySelector('dialog[open]') && ['working', 'transferring'].includes(state()) && confirm('Cancel this download?')) cancelJob();

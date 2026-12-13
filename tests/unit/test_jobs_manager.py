@@ -14,6 +14,7 @@ from ldlp.jobs import manager as manager_module
 from ldlp.jobs.manager import JobManager
 from ldlp.jobs.models import JobState
 from ldlp.ytdlp.errors import LdlpError
+from ldlp.ytdlp.params import JobOptions
 
 
 class FakeProbe:
@@ -96,7 +97,15 @@ def test_spec_reaches_the_worker(tmp_path):
         try:
             job = await manager.create(
                 option_id="a:orig:251",
-                options={"embed_thumb": False, "lang": "en"},
+                options={
+                    "embed_thumb": False,
+                    "lang": "en",
+                    "trim": {"start": 10, "end": 20.5},
+                    "sponsorblock": ["sponsor", "intro"],
+                    "filename_tpl": "%(uploader)s - %(title)s",
+                    "split_chapters": True,
+                    "argv": ["--audio-quality", "0"],
+                },
                 probe_id="p_x",
             )
             await wait_for(lambda: job.state in (JobState.READY, JobState.ERROR))
@@ -105,9 +114,17 @@ def test_spec_reaches_the_worker(tmp_path):
             await manager.stop()
 
     text = run(scenario())
-    assert text == (
-        "a:orig:251|[('embed_meta', None), ('embed_thumb', False), ('lang', 'en')]|None"
+    expected = JobOptions(
+        embed_thumb=False,
+        lang="en",
+        trim_start=10.0,
+        trim_end=20.5,
+        sponsorblock=("intro", "sponsor"),
+        filename_tpl="%(uploader)s - %(title)s.%(ext)s",
+        split_chapters=True,
+        argv=("--audio-quality", "0"),
     )
+    assert text == f"a:orig:251|{expected!r}|None"
 
 
 def test_worker_crash_becomes_an_error(tmp_path):
