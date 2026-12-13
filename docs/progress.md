@@ -12,8 +12,8 @@ VPS is bought, any time after Phase 4.
 | 1 | Link cleanup & probe API | Local | **Done** | — |
 | 2 | Job engine, progress streaming & file delivery | Local | **Done** | — |
 | 3 | Primary-flow UI (MVP) | Local | **Done** | `v0.1.0` |
-| 4 | Container & local deployment | Local | Next | `v0.2.0` |
-| 5 | YouTube resilience & yt-dlp maintenance | Local | Not started | — |
+| 4 | Container & local deployment | Local | **Done** | `v0.2.0` |
+| 5 | YouTube resilience & yt-dlp maintenance | Local | Next | — |
 | 6 | Advanced options (full yt-dlp coverage) | Local | Not started | — |
 | 7 | Playlists, multi-file delivery & polish | Local | Not started | `v1.0.0` |
 | 8 | Access control & hardening | VPS | Waiting for VPS | — |
@@ -26,6 +26,74 @@ Open a session with `lightweight-dlp/` as the working directory and prompt:
 > Implement Phase N per docs/spec/phases/phase-N.md
 
 ## Log
+
+### Phase 4 — Container & local deployment (2026-12-13)
+
+**Acceptance**
+- [x] `docker compose -f deploy/compose.yaml up -d --build` → `healthy`; <http://127.0.0.1:8000>
+      serves the tool. `docker port` shows `8000/tcp -> 127.0.0.1:8000`; the PC's LAN address
+      (`10.109.224.55:8000`) refuses the connection.
+- [~] Primary flow against the container, checked in the built-in browser: `?url=` → probe →
+      Download → live progress → **Download complete** (Opus, 1.8 MB) through the download fallback;
+      `isSecureContext` is `true` on `http://127.0.0.1:8000`. **Thorium's real save dialog is still
+      unchecked** (a native window that can't be driven from here; also open from Phase 3).
+- [x] Cancel in the container: worker gone in 0.27 s during a download (twice), worker + ffmpeg in
+      0.32 s (MP3) and 0.30 s (FLAC) during conversion; `docker top` afterwards shows only
+      `docker-init`, the server, the resource tracker and the forkserver. The POSIX path (SIGTERM to
+      the process group) works: workers have their own session, found by session id.
+- [x] uid/gid 10001, `ReadonlyRootfs=true` (`touch /x` fails), `CapEff 0`, `NoNewPrivs 1`; job,
+      cache and Deno folders work on the volume.
+- [~] Restart: killing the server process inside the container → restarted and `healthy` again
+      (restart count 1). `docker kill` itself does **not** restart it (see deviations). After a reboot:
+      **not checked**, and Docker Desktop's "Start when you sign in" is currently **off**
+      (`AutoStart: false`): the owner has to turn it on.
+- [x] `docs/perf.md` under `cpus: 1`, `mem_limit: 512m`, 3 runs: idle after one probe **67.9–69.4 MB**
+      (≤ 80); job peak **152.6–167.9 MB** (≤ 300), no OOM kills; cold probe 4.5–5.2 s, cached
+      3.9–10.7 ms; endpoint p95 3.3–4.4 ms from the host; worker start 0.08–0.15 s; image 699 MB
+      unpacked / 267 MB compressed.
+- [x] `pylib`: with `/data/pylib` present, the forkserver's `sys_path` starts with `/data/pylib`;
+      unit tests show a yt-dlp in `pylib` wins and that importing the entry point doesn't import
+      yt-dlp.
+- [x] `uv run ruff check`, `uv run ruff format --check`, `uv run pytest` — 528 passed
+      (+ 4 integration).
+- [x] Merged to `main`, tagged `v0.2.0`.
+
+**Deviations from the spec** (written back into `00-product.md`, `phase-4.md`, `04-security.md`,
+`05-ops.md`, ADR-0002)
+- **Memory is measured as the cgroup working set** (`anon + kernel + shmem`), not `docker stats` /
+  `memory.peak`. Those count page cache: the ffmpeg, ffprobe and Deno binaries are ~460 MB, and on
+  a cold host cache `docker stats` showed 202 MiB after one probe (working set 72 MB) while
+  `memory.peak` hit the 512 MB limit with no OOM kill. Both are still recorded.
+- **Restart check:** `docker kill` is a manual stop, which `unless-stopped` honours by design. The
+  criterion now kills the app process inside the container (what a crash, OOM kill or Phase 5's
+  post-update exit does).
+- The image runs `python -m ldlp serve --loop uvloop --http httptools --no-access-log`, not bare
+  uvicorn, so the `pylib` path, logging and the 3 s shutdown bound apply; `serve` got those flags.
+- The app is installed non-editable into the venv (no `src/` copy in the runtime image).
+- Hardening beyond the spec: `PYTHONSAFEPATH=1` and `WORKDIR /app` (found: `python -m` put the
+  working directory `/data` first on `sys.path`, so a file in the volume could shadow a module);
+  `HOME` and `DENO_DIR` in the volume; `init: true`; `tmpfs` capped at 64 MB; compose also sets
+  `LDLP_SECURE_COOKIES=false` (plain HTTP locally, used from Phase 8).
+- ffmpeg is pinned to the **month-end** FFmpeg-Builds release `autobuild-2026-11-29-21-54`
+  (N-129398): the project prunes daily builds but keeps month-end ones. Only master builds exist
+  for Linux in dated releases. amd64 only.
+- New `scripts/measure_container.py` makes the measurement repeatable (Phases 7 and 9).
+
+**Notes for the next phase**
+- **A used instance idles at ~125 MB**, not ~69: the forkserver (yt-dlp preloaded, ~35 MB) and the
+  resource tracker (~12 MB) start with the first job and stay. Accepted for the 0.1 s worker start
+  (importing yt-dlp takes 1.3–2.3 s under 1 CPU); ADR-0002 has the fallback.
+- **Phase 5 updater:** install into `<data>/pylib`, then exit the server process (e.g. `SIGTERM`
+  to itself): `restart: unless-stopped` brings it back with the new yt-dlp. Restarting must also
+  restart the forkserver, which it does, since it's a child of the server. Verified: `pylib`
+  reaches the forkserver.
+- On shutdown with an open progress stream, uvicorn logs a `CancelledError` traceback ("timeout
+  graceful shutdown exceeded"). Harmless (stop takes 3.9 s), but noisy.
+- The UI over the container used the fallback path; the real save dialog in Thorium is the one
+  thing left from Phases 3 and 4.
+- `/data/cache/deno` stays tiny (~180 KB): yt-dlp-ejs still caches nothing between probes, so a
+  cold probe in the container is ~4.5–5 s, as on Windows. Player-client tuning belongs to Phase 5.
+- Building: the first build pulls ~270 MB; code-only rebuilds take seconds (dependency layer cached).
 
 ### Phase 3 — Primary-flow UI (MVP) (2026-12-13)
 
