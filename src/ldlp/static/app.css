@@ -355,7 +355,7 @@ details[open] > summary .chev { transform: rotate(90deg); }
 .pl-list, .items { max-height: 288px; margin: 0; padding: 0; overflow: auto; list-style: none; border: 1px solid var(--border); border-radius: var(--r-ctl); }
 .pl-list li, .items li { content-visibility: auto; contain-intrinsic-size: auto 36px; }
 .pl-list li + li, .items li + li { border-top: 1px solid var(--border); }
-.pl-item, .item { display: grid; grid-template-columns: auto 2.5em 1fr auto; align-items: center; gap: 8px; min-height: 36px; padding: 4px 10px; }
+.pl-item, .item { display: grid; grid-template-columns: auto 2.5em minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 36px; padding: 4px 10px; }
 .pl-item { cursor: pointer; }
 .pl-item:hover { background: var(--surface-2); }
 .pl-item input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
@@ -371,7 +371,7 @@ details[open] > summary .chev { transform: rotate(90deg); }
 .item.is-ready .item-mark::before { content: ""; width: 10px; height: 10px; border: 2px solid var(--accent); border-radius: 50%; }
 .item.is-done .item-mark { color: var(--success); }
 .item.is-error .item-mark, .item.is-error .item-state { color: var(--danger); }
-.item-state { max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item-state { max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .failed { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 13px; text-align: left; }
 .failed li { display: flex; gap: 6px; align-items: flex-start; overflow-wrap: anywhere; }
 .failed .icon { width: 14px; height: 14px; margin-top: 2px; color: var(--danger); flex: none; }
