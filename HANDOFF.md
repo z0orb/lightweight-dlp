@@ -15,18 +15,81 @@ did, what it left open, and what the next session needs to know.
 
 | | |
 |---|---|
-| Last session | Session 3 — 2026-12-12 (Phase 2) |
-| Branch | `main`, clean, pushed to `origin` (`git@github.com:z0orb/lightweight-dlp.git`). Every session ends with a push (CLAUDE.md hard rule 6) |
+| Last session | Session 4 — 2026-12-13 (Phase 3) |
+| Branch | `main`, clean, pushed to `origin` (`git@github.com:z0orb/lightweight-dlp.git`) with tag `v0.1.0`. Every session ends with a push (CLAUDE.md hard rule 6) |
 | Repository | <https://github.com/z0orb/lightweight-dlp> — public, MIT license |
-| Phases done | Phase 0, Phase 1, Phase 2 |
-| **Next** | **Phase 3 — Primary-flow UI (MVP)** → `docs/spec/phases/phase-3.md` (tag `v0.1.0` after it) |
-| How the tool runs | No UI yet. On the dev server (`uv run python -m ldlp serve`) the whole API works: `POST /api/probe` → `POST /api/jobs` → SSE progress → file download. Daily use will be Docker Desktop at `http://127.0.0.1:8000` from Phase 4 (ADR-0010) |
-| Dev environment | Windows 11, uv 0.13, Python 3.14.10 (uv-managed, outside AppData), Deno 2.9.9, ffmpeg 9.1 (both on PATH), yt-dlp 2026.12.06, Docker Desktop installed (not used yet) |
+| Phases done | Phase 0, Phase 1, Phase 2, Phase 3 (`v0.1.0`) |
+| **Next** | **Phase 4 — Container & local deployment** → `docs/spec/phases/phase-4.md` (tag `v0.2.0` after it) |
+| How the tool runs | The full UI works on the dev server: `uv run python -m ldlp serve` → <http://127.0.0.1:8000> (paste a link, pick a format, Download). Daily use will be Docker Desktop at the same address from Phase 4 (ADR-0010) |
+| Dev environment | Windows 11, uv 0.13, Python 3.14.10 (uv-managed, outside AppData), Deno 2.9.9, ffmpeg 9.1 (both on PATH), yt-dlp 2026.12.06, Docker Desktop installed (not used yet), Thorium installed, Firefox not installed |
+| Open check | The real save dialog in Thorium (the built-in browser has no `showSaveFilePicker`; that path was tested with a stand-in). See Session 4 → Left open |
 | Blockers | None |
 
 ---
 
 ## Sessions (newest first)
+
+### Session 4 — 2026-12-13 — Phase 3 (primary-flow UI, `v0.1.0`)
+
+**Goal:** implement Phase 3 per `docs/spec/phases/phase-3.md`: the browser UI for the whole
+primary flow, plus the local safety baseline.
+
+**What was done**
+1. **Built on `phase/3-ui`**, merged with `--no-ff`, tagged `v0.1.0`:
+   - `web/security.py`: a plain ASGI middleware with the `Host` allow-list (+ `LDLP_ALLOWED_HOSTS`,
+     new setting), the `Origin`/`Referer` check and JSON-only API `POST`s (400 / 403 / 415).
+   - `web/pages.py`: assets read, hashed and gzipped once at startup, served under
+     `/assets/<version>/…` (immutable); `index.html` no-cache, with the icon sprite inlined.
+   - `static/`: `index.html`, `app.css` (tokens, dark + light), `icons.svg`, `favicon.svg`, and
+     `js/` `state.js`, `api.js`, `ui.js`, `save.js`, `main.js`.
+   - `scripts/check_budget.py` (17.5 KB of 30 KB).
+   - `serve` now shows the `ldlp.*` log lines, has a 3 s graceful-shutdown limit and reloads on
+     frontend edits. Fixed the job log showing the absolute job folder.
+2. **Tests:** 518 unit tests (79 new: security, pages, budget, contrast of every token pair in both
+   themes) + 4 integration. Existing tests use `conftest.local_client` (local Host + Origin).
+3. **Checked in the built-in browser** at desktop and 360 px, dark and light: idle, probing, ready
+   (audio, video, WebM with unavailable rows), working with live progress, done, both error
+   states, cancel, Esc + confirm, save-dialog cancel, global paste, `?url=`, preferences. Records in
+   `docs/progress.md` → Phase 3.
+4. **Specs updated:** `01-architecture.md`, `02-api.md` (safety checks, three new error codes),
+   `03-ux.md` (settled interaction rules, light warning token), `04-security.md`.
+
+**Commits:** `38369d0` feat(core): add host allow-list and origin check · `b10392b` fix(ytdlp): cut
+the absolute job folder from log paths · `a492a92` feat(ui): add page shell, design tokens and icon
+sprite · `6c46888` feat(ui): add the download flow with save picker and fallback · `55dbaf8` build:
+add frontend size budget check · `a20e82b` test(ui): check aa contrast of the design tokens ·
+`f1c6293` feat(core): show app log lines and bound graceful shutdown · `a58d6ae` docs(spec): record
+ui and safety details from phase 3 · `2389e46` docs: record phase 3 results · `f8d82bc` merge ·
+tag `v0.1.0` · plus this handoff commit. Each commit passes tests and lint on its own.
+
+**Decisions by the user:** none.
+
+**Gotchas found**
+- **The built-in browser has no `showSaveFilePicker`** (Electron), so it always takes the fallback.
+  The picker path was tested by setting `window.showSaveFilePicker` to a function that returns an
+  OPFS file handle (`navigator.storage.getDirectory()`), which supports `createWritable()`.
+- **uvicorn waits forever for open SSE streams on shutdown**, so `--reload` hung while a progress
+  stream was open. Fixed with `timeout_graceful_shutdown=3`.
+- `--reload` on Windows sometimes misses a quick series of edits: restart the dev server when the
+  page's asset version doesn't change.
+- The spec's light `--warning` (`#a86b00`) missed AA on the page background; now `#966000`.
+- Per-file asset hashes break ES module imports (`./api.js` would load unversioned); hence one
+  version for the whole set.
+- This session was opened in the parent folder, where the preview tool found no launch config. A
+  `C:\Projects\Lightweight-dlp\.claude\launch.json` (outside the repo) now runs the same
+  `ldlp-dev` server with `uv run --directory lightweight-dlp`, so either folder works.
+
+**Left open**
+- **Real save dialog in Thorium:** open <http://127.0.0.1:8000> in Thorium, paste a link, press
+  Download: the save dialog should appear at once, before the progress. Not checkable from here.
+- **Firefox:** not installed; its path (the download fallback) was checked in the built-in browser.
+- The fallback test runs started real downloads in the built-in browser pane (Deadfire Shanties
+  `.opus` and `.mp4`); they're test files and can be deleted.
+- Not done: nothing else in Phase 3's scope.
+
+**Next session:** open a session in `C:\Projects\Lightweight-dlp\lightweight-dlp` and prompt
+*"Implement Phase 4 per docs/spec/phases/phase-4.md"*. Read the Phase 3 notes in
+`docs/progress.md` first (graceful shutdown, the page served by the app itself, POSIX cancel check).
 
 ### Session 3 — 2026-12-12 — Phase 2 (job engine, progress streaming, file delivery)
 
