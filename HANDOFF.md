@@ -15,19 +15,107 @@ did, what it left open, and what the next session needs to know.
 
 | | |
 |---|---|
-| Last session | Session 7 — 2026-12-13 (Phase 6) |
-| Branch | `main`, clean, pushed to `origin` (`git@github.com:z0orb/lightweight-dlp.git`) with tags `v0.1.0`, `v0.2.0`; `phase/6-advanced` merged (also pushed). Every session ends with a push (CLAUDE.md hard rule 6) |
+| Last session | Session 8 — 2026-12-13 (Phase 7, `v1.0.0`) |
+| Branch | `main`, clean, pushed to `origin` (`git@github.com:z0orb/lightweight-dlp.git`) with tags `v0.1.0`, `v0.2.0`, `v1.0.0`; `phase/7-playlists` merged (also pushed). Every session ends with a push (CLAUDE.md hard rule 6) |
 | Repository | <https://github.com/z0orb/lightweight-dlp> — public, MIT license |
-| Phases done | Phase 0–6 (`v0.1.0` after 3, `v0.2.0` after 4; no tag for 5–6; `v1.0.0` after 7) |
-| **Next** | **Phase 7 — Playlists, multi-file delivery & polish** → `docs/spec/phases/phase-7.md` |
-| How the tool runs | **Daily use: Docker Desktop**, container `lightweight-dlp-ldlp-1` (compose project `lightweight-dlp`), at <http://127.0.0.1:8000>. Start/stop with Docker Desktop's buttons or `docker compose -f deploy/compose.yaml up -d` / `down`. It is running now, **rebuilt with Phase 6**, yt-dlp 2026.12.12 from `/data/pylib` (in-app update; Settings → Reset goes back to the image's 2026.12.06). No cookies, no proxy, `pot` profile off. Dev server (`uv run python -m ldlp serve --reload`) uses the same port: stop the container first |
+| Phases done | **Local track complete:** Phase 0–7 (`v0.1.0` after 3, `v0.2.0` after 4, **`v1.0.0` after 7**) |
+| **Next** | **VPS track, when the VPS is bought:** Phase 8 — Access control & hardening → `docs/spec/phases/phase-8.md`, then Phase 9 (next minor tag). Until then: daily use, and the open checks below |
+| How the tool runs | **Daily use: Docker Desktop**, container `lightweight-dlp-ldlp-1` (compose project `lightweight-dlp`), at <http://127.0.0.1:8000>. Start/stop with Docker Desktop's buttons or `docker compose -f deploy/compose.yaml up -d` / `down`. It is running now, **rebuilt with Phase 7**, yt-dlp 2026.12.12 from `/data/pylib` (in-app update; Settings → Reset goes back to the image's 2026.12.06). No cookies, no proxy, `pot` profile off. Dev server (`uv run python -m ldlp serve --reload`) uses the same port: stop the container first |
 | Dev environment | Windows 11, uv 0.13.13, Python 3.14.10 (uv-managed, outside AppData), Deno 2.9.9, ffmpeg 9.1 (both on PATH), yt-dlp 2026.12.06, Docker Desktop 29.10.1 (WSL2, cgroup v2), Thorium installed, Firefox not installed |
-| Open checks | (1) Thorium's real save dialog against the container (now also for a `.zip` result). (2) Docker Desktop "Start when you sign in" is **off**: the owner turns it on, then the reboot check. (3) Real cookies from a throwaway account (age-restricted video). See Session 7 → Left open |
+| Open checks | (1) Thorium's real save dialog and **folder picker** against the container (single file, `.zip`, a playlist). (2) A playlist's ZIP in **Firefox** (not installed). (3) Docker Desktop "Start when you sign in" is **off**: the owner turns it on, then the reboot check. (4) Real cookies from a throwaway account (age-restricted video). See Session 8 → Left open |
 | Blockers | None |
 
 ---
 
 ## Sessions (newest first)
+
+### Session 8 — 2026-12-13 — Phase 7 (playlists, multi-file delivery & polish, `v1.0.0`)
+
+**Goal:** implement Phase 7 per `docs/spec/phases/phase-7.md`: playlist listing and downloads with
+per-item progress, folder delivery (Chromium) and a streamed ZIP (fallback), recent downloads, and
+the final measurement of every budget plus Lighthouse. Tag `v1.0.0`.
+
+**What was done**
+1. **Built on `phase/7-playlists`**, merged with `--no-ff`, tagged **`v1.0.0`**:
+   - Probe: `NormalizedUrl.playlist_url` (a mix keeps `watch?v=<seed>&list=RD…`), `"playlist":
+     true` in `POST /api/probe`, flat listing capped at 1000 (mix 50), compact cached entries,
+     `kind: "playlist"` responses with the first 200 items, every duration and generic options
+     (`a:best:orig` is new; each row has `kbps` for size estimates).
+   - Jobs: `options.items`; a playlist job writes `playlist.json`; the worker's
+     `download.run_playlist` runs each item like a URL job in `item-NNNNN/`, waits while more than
+     one finished item waits for the browser, and reports `item` messages; failing items don't stop
+     the rest; none succeeded → `playlist_failed`. Default names `NN - title.ext`.
+   - API: `GET /api/jobs/{id}/items/{n}/file` (deletes the item's folder on the last byte) and
+     `GET /api/jobs/{id}/zip` (`web/zipstream.py`: stored ZIP written by `zipfile` into an
+     unseekable sink, streamed while items arrive). New `item` event, snapshot `items`.
+   - UI: `playlist.js` (lazy, 5 KB gz): checkboxes + range, selection-sized estimates, folder picker
+     at the click (subfolder named after the playlist) or the ZIP download, per-item status list,
+     failures listed at the end. "Part of a playlist — Download playlist instead" under videos.
+     Recent downloads (last 10, `ldlp:recent`) on the empty page.
+2. **Found and fixed by measuring:** a playlist job peaked at **444 MB** (512 limit) because each
+   item runs Deno over YouTube's whole player (~370 MB). ADR-0012 turns on yt-dlp's cache of the
+   preprocessed player (pruned to two by the janitor): Deno 127 MB, solves ~3 s, probes ~3 s faster.
+   Plus `malloc_trim` after extractions, gc between items, a socket healthcheck: **296–299 MB**.
+3. **Fixed live:** with a relative data folder (dev server) the item cleanup deleted the finished
+   file itself (relative vs absolute path) and the error ended the whole playlist.
+4. **Verified:** live folder run (built-in browser, picker → OPFS) with a private video failing;
+   live ZIP checked with `zipfile` and Windows `tar`; container budgets (`docs/perf.md` → Phase 7);
+   Lighthouse 13.8.0 on Thorium: performance 99–100, accessibility 100, best practices 100;
+   desktop and 360 px; README screenshots via headless Thorium.
+5. **Tests:** 829 unit (43 new) + 18 integration (5 new: an RSS feed served locally is the playlist).
+
+**Commits:** `9b8c036` feat(probe): add fast playlist listing · `c66027f` feat(jobs): download
+playlist items with per-item events · `344ab40` feat(api): add per-item file and zip delivery ·
+`4ffc99f` test(jobs): check playlist folder and zip delivery offline · `a057057` fix(jobs): keep a
+playlist item's file when its folder path is relative · `fe8042f` feat(ui): add playlist view,
+folder delivery and recent downloads · `f9360c5` perf(ytdlp): cache youtube's preprocessed player
+for deno · `bcb7573` perf: measure playlist runs in the container · `0c57842` perf(ytdlp): give
+freed memory back after each extraction · `b92c6a3` build(deploy): check health with a bare socket
+· `20631bb` fix(ui): keep the playlist item status readable · `b4ea75d` docs(spec): record
+playlists, item delivery and the zip stream · `236426b` perf: record phase 7 memory, latency and
+lighthouse results · `d64bd4a` docs: add screenshots and describe playlists in the readme ·
+`f7e03fd` docs: record phase 7 results · `a15397b` merge · tag `v1.0.0` · plus this handoff commit.
+
+**Decisions by the user:** none. (Decided in the build, recorded in `docs/progress.md`: own item
+loop instead of `ignoreerrors`; "about one item" = downloading + one waiting; folder runs make a
+subfolder; caps 1000 / mix 50; ADR-0012.)
+
+**Gotchas found**
+- **Deno needs ~370 MB per YouTube challenge solve** without the preprocessed-player cache, and
+  fails with a V8 heap cap of 128 MB or less. Earlier phases never saw it: single jobs reuse the
+  probe's info, and memory was measured after probes, not during. An empty `DENO_V8_FLAGS=""`
+  breaks Deno outright.
+- **yt-dlp reports finished files with absolute paths**; compare resolved paths when the job
+  folder may be relative.
+- glibc keeps large freed blocks: the server stayed ~10 MB bigger after loading the 4.9 MB cached
+  player; `malloc_trim(0)` returns it (`MALLOC_MMAP_THRESHOLD_` works too).
+- YouTube's `/playlist?list=RD…` is "unviewable": mixes need the seed video; yt-dlp pages a mix to
+  ~300 items. A private video in a playlist comes back flat with only its id.
+- `replaceChildren(null)` inserts the text "null" (unlike the page's `h()` helper).
+- The read-only container rejects `docker cp`; pipe scripts with `docker exec -i … python -`.
+- The dev server's `--reload` missed asset edits again, and once reloaded mid-run (killing a
+  playlist job) after an edit; restart the preview instead.
+- Node 26 has a global `WebSocket`: headless Thorium can be driven over CDP without packages
+  (screenshots); Lighthouse via `npm install lighthouse` in a scratch folder + `CHROME_PATH`.
+
+**Left open**
+- **Thorium by hand** (from Phases 3–6, now with playlists): open <http://127.0.0.1:8000> in
+  Thorium; a single download should open the save dialog at once; a playlist (e.g. paste
+  `https://www.youtube.com/playlist?list=PLHg022HMFzFCJNn0WN7UM0_0uY109bcv2`, range `1-3`) should
+  open the folder picker and fill a folder named after the playlist item by item.
+- **Firefox:** not installed; the ZIP fallback ran in the built-in browser and through the API.
+- **Docker Desktop autostart** is still off (owner's setting), so the reboot check is open too.
+- Real cookies from a throwaway account weren't tried; age-restricted videos are untested end to end.
+- `pyproject.toml` still says version `0.0.1` (the tags never bumped it; Settings shows it). Bump
+  it if the owner wants the app to report `1.0.0`.
+- The built-in browser pane may hold test downloads (a playlist ZIP behind a save prompt, Deadfire
+  Shanties files from earlier sessions); they can be deleted.
+- Not done: nothing else in Phase 7's scope.
+
+**Next session:** the local track is complete. When the VPS is bought, open a session in
+`C:\Projects\Lightweight-dlp\lightweight-dlp` and prompt *"Implement Phase 8 per
+docs/spec/phases/phase-8.md"*; read the Phase 7 notes in `docs/progress.md` first (Deno's memory on
+the VPS, the ZIP stream through Caddy). Until then, sessions are fixes and the open checks above.
 
 ### Session 7 — 2026-12-13 — Phase 6 (advanced options, full yt-dlp coverage)
 
