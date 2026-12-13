@@ -192,3 +192,10 @@ def test_the_settings_module_loads_lazily(built):
     assert "js/settings.js" in built.assets
     assert "js/settings.js" not in built.first_load()
     assert "settings.js" not in built.index.body.decode()
+
+
+@pytest.mark.parametrize("module", ["js/settings.js", "js/options.js", "js/playlist.js"])
+def test_dialogs_and_the_playlist_view_load_lazily(built, module):
+    assert module in built.assets
+    assert module not in built.first_load()
+    assert module.removeprefix("js/") not in built.index.body.decode()

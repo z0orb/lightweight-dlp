@@ -6,10 +6,17 @@ export const el = {
   url: $('url'),
   probeBar: $('probe-bar'),
   linkStatus: $('link-status'),
+  recent: $('recent'),
+  recentList: $('recent-list'),
+  recentClear: $('recent-clear'),
   ready: $('ready'),
   thumb: $('thumb'),
   mediaTitle: $('media-title'),
   mediaMeta: $('media-meta'),
+  plHint: $('pl-hint'),
+  plHintText: $('pl-hint-text'),
+  plOpen: $('pl-open'),
+  pl: $('pl'),
   formatForm: $('format-form'),
   langRow: $('lang-row'),
   lang: $('lang'),
@@ -28,9 +35,11 @@ export const el = {
   workStatus: $('work-status'),
   workStats: $('work-stats'),
   announce: $('announce'),
+  items: $('items'),
   cancel: $('cancel'),
   done: $('done'),
   doneFile: $('done-file'),
+  doneFailed: $('done-failed'),
   again: $('again'),
   error: $('error'),
   errMsg: $('err-msg'),
@@ -123,6 +132,8 @@ export function show(state) {
   const visible = SECTIONS[state];
   for (const name of ['ready', 'work', 'done', 'error']) el[name].hidden = !visible.includes(name);
   el.probeBar.hidden = state !== 'probing';
+  el.recent.hidden = state !== 'idle' || !el.recentList.firstChild;
+  if (!['working', 'transferring'].includes(state)) el.items.hidden = true;
   el.details.hidden = !LOG_STATES.includes(state) || !el.log.firstChild;
   el.download.disabled = state === 'saving';
 }
@@ -131,7 +142,7 @@ export function linkStatus(kind, text, code) {
   el.linkStatus.replaceChildren();
   if (!kind) return;
   if (kind === 'probing') {
-    el.linkStatus.append('Getting video info…');
+    el.linkStatus.append(text || 'Getting video info…');
     return;
   }
   el.linkStatus.append(icon('check'), h('span', {}, `${text} `, h('code', {}, code)));
@@ -139,9 +150,9 @@ export function linkStatus(kind, text, code) {
 
 // --- ready --------------------------------------------------------------------------------------
 
-export function media(meta) {
+export function media(meta, count) {
   el.mediaTitle.textContent = meta.title || 'Untitled';
-  el.mediaMeta.textContent = [meta.channel, meta.duration ? clock(meta.duration) : null]
+  el.mediaMeta.textContent = [meta.channel, count, meta.duration ? clock(meta.duration) : null]
     .filter(Boolean)
     .join(' · ');
   el.thumb.hidden = !meta.thumbnail;
@@ -204,6 +215,7 @@ export function downloadLabel(type, opt) {
 const STEP_LABELS = { info: 'Getting info', download: 'Downloading', convert: 'Converting', save: 'Saving' };
 
 export function steps(list, current) {
+  el.steps.hidden = !list.length;
   const at = list.indexOf(current);
   el.steps.replaceChildren(
     ...list.map((s, i) => {
@@ -255,6 +267,35 @@ export function announce(text) {
 
 export function done(name, bytes) {
   el.doneFile.textContent = [name, bytes != null ? size(bytes) : null].filter(Boolean).join(' · ');
+  el.doneFailed.hidden = true;
+}
+
+// --- recent downloads (Phase 7) ------------------------------------------------------------------
+
+function ago(ms) {
+  const min = Math.round((Date.now() - ms) / 60000);
+  if (min < 1) return 'just now';
+  if (min < 60) return `${min} min ago`;
+  if (min < 1440) return `${Math.round(min / 60)} h ago`;
+  const days = Math.round(min / 1440);
+  return days < 8 ? `${days} day${days === 1 ? '' : 's'} ago` : new Date(ms).toLocaleDateString();
+}
+
+export function recent(list) {
+  el.recentList.replaceChildren(
+    ...list.map((entry, i) =>
+      h(
+        'li',
+        {},
+        h(
+          'button',
+          { class: 'recent-item', type: 'button', 'data-i': i, title: `Get “${entry.title}” again` },
+          icon(entry.playlist ? 'list' : entry.type === 'video' ? 'video' : 'music'),
+          h('span', { class: 'recent-text' }, h('span', { class: 'recent-title' }, entry.title), h('span', { class: 'meta' }, [entry.label, ago(entry.at)].filter(Boolean).join(' · '))),
+        ),
+      ),
+    ),
+  );
 }
 
 // Errors that a setting can fix link straight to its section of the Settings dialog.

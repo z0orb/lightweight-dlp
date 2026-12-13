@@ -19,17 +19,19 @@ const TYPES = {
 /** Is the save dialog available up front (Chromium on a secure origin)? */
 export const canPick = () => typeof window.showSaveFilePicker === 'function' && window.isSecureContext;
 
-/** A file name that is valid on Windows, from the title and the option's extension. */
-export function fileName(title, ext) {
+/** A file or folder name that is valid on Windows, from a title. */
+export function baseName(title) {
   let base = String(title || '')
     .replace(/[\u0000-\u001f\u007f]/g, '')
     .replace(/[<>:"/\\|?*]/g, '_')
     .replace(/\s+/g, ' ')
     .trim();
   if (base.length > 120) base = base.slice(0, 120).trim();
-  base = base.replace(/[. ]+$/, '');
-  return `${base || 'download'}.${ext}`;
+  return base.replace(/[. ]+$/, '') || 'download';
 }
+
+/** A file name that is valid on Windows, from the title and the option's extension. */
+export const fileName = (title, ext) => `${baseName(title)}.${ext}`;
 
 /**
  * Open the save dialog. Must be called synchronously from the click handler (it needs the
@@ -43,6 +45,19 @@ export async function pick(name, ext) {
       types: [{ description: `${ext.toUpperCase()} file`, accept: { [mime]: [`.${ext}`] } }],
     });
     return { handle };
+  } catch (err) {
+    if (err.name === 'AbortError') return { cancelled: true };
+    return { fallback: `${err.name}: ${err.message}` };
+  }
+}
+
+/** Is the folder picker available (Chromium on a secure origin)? For playlists (Phase 7). */
+export const canPickDir = () => typeof window.showDirectoryPicker === 'function' && window.isSecureContext;
+
+/** Open the folder picker; like pick(), from the click handler. */
+export async function pickDir() {
+  try {
+    return { handle: await window.showDirectoryPicker({ id: 'ldlp-playlist', mode: 'readwrite', startIn: 'downloads' }) };
   } catch (err) {
     if (err.name === 'AbortError') return { cancelled: true };
     return { fallback: `${err.name}: ${err.message}` };

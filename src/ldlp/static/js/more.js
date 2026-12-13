@@ -6,6 +6,7 @@ const el = {
   opts: $('opts'),
   count: $('opts-count'),
   tags: $('o-tags'),
+  trimRow: $('o-trim-row'),
   start: $('o-start'),
   end: $('o-end'),
   trimMsg: $('o-trim-msg'),
@@ -174,9 +175,10 @@ export const prefs = () => ({
   adv,
 });
 
-/** Forget the trim (a new video). */
-export function clearTrim() {
+/** Forget the trim (a new video); a playlist has no trim (each item is a different video). */
+export function clearTrim(playlist = false) {
   el.start.value = el.end.value = '';
+  el.trimRow.hidden = playlist;
   render();
 }
 
