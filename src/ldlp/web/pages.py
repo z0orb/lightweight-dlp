@@ -32,8 +32,9 @@ MEDIA_TYPES = {
     ".html": "text/html; charset=utf-8",
 }
 IMMUTABLE = "public, max-age=31536000, immutable"
-# Modules imported only when needed (the Settings dialog), so not part of the first load.
-LAZY = frozenset({"js/settings.js"})
+# Modules imported only when needed (the Settings and All-options dialogs), so not part of the
+# first load.
+LAZY = frozenset({"js/settings.js", "js/options.js"})
 _REFERENCE = re.compile(r'(?P<attr>(?:href|src)=")/static/(?P<path>[\w./-]+)"')
 
 
