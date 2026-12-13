@@ -165,19 +165,26 @@ def run_playlist(
             path = run(
                 settings, folder, option_id, options, item, url=entry["url"], extra_info=extra
             )
+            _keep_only(folder, path)
+            item.ready(path)
         except Exception as exc:
             error = from_exception(exc)
-            report.log("error", f"[ldlp] Item {index} failed: {error.message}")
+            report.log("error", f"[ldlp] Item {index} failed: {error.to_dict()['message']}")
             item.failed(error)
             shutil.rmtree(folder, ignore_errors=True)
             failed += 1
             continue
-        for leftover in folder.rglob("*"):
-            if leftover.is_file() and leftover != path:
-                leftover.unlink(missing_ok=True)
-        item.ready(path)
         finished += 1
     return finished, failed
+
+
+def _keep_only(folder: Path, path: Path) -> None:
+    """Delete everything in an item's folder but its finished file (info.json, leftovers).
+    Compared resolved: yt-dlp reports an absolute path, the folder may be relative."""
+    keep = path.resolve()
+    for leftover in folder.rglob("*"):
+        if leftover.is_file() and leftover.resolve() != keep:
+            leftover.unlink(missing_ok=True)
 
 
 def _playlist_fields(data: dict[str, Any], entry: dict[str, Any], position: int) -> dict[str, Any]:

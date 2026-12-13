@@ -537,3 +537,25 @@ def test_zip_chunks_stop_when_the_job_is_cancelled(tmp_path):
 
     with pytest.raises(zipstream.JobEnded):
         asyncio.run(scenario())
+
+
+def test_run_playlist_keeps_the_file_in_a_relative_folder(tmp_path, monkeypatch):
+    """yt-dlp reports the finished file with an absolute path; the job folder may be relative
+    (``LDLP_DATA_DIR=./data``): the file must survive the cleanup of the item's folder."""
+    monkeypatch.chdir(tmp_path)
+    job_dir = Path("job")
+    write_listing(job_dir, playlist_info("a"), [1])
+
+    def fake_run(settings, folder, *args, **kwargs):
+        (folder / "info.json").write_text("{}")
+        path = (folder / "01 - a.opus").resolve()
+        path.write_bytes(b"OggS")
+        return path
+
+    monkeypatch.setattr(download, "run", fake_run)
+    report = PlaylistReport()
+    settings = Settings(data_dir=Path("data"), min_free_disk=0)
+    assert download.run_playlist(settings, job_dir, "a:best:orig", JobOptions(), report) == (1, 0)
+    assert [p.name for p in (job_dir / "item-00001").iterdir()] == ["01 - a.opus"]
+    ready = next(m for m in report.sent if m.get("state") == "ready")
+    assert ready["size"] == 4
