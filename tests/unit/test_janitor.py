@@ -1,6 +1,7 @@
 import asyncio
 import shutil
 
+from ldlp.config import Settings
 from ldlp.jobs import janitor as janitor_module
 from ldlp.jobs.janitor import Janitor, free_disk, remove_tree
 from ldlp.jobs.models import Job, JobState
@@ -18,6 +19,7 @@ class FakeManager:
     """The part of JobManager the janitor uses."""
 
     def __init__(self, root, clock: Clock) -> None:
+        self.settings = Settings(data_dir=root)
         self.jobs_dir = root / "jobs"
         self.jobs: dict[str, Job] = {}
         self.clock = clock
@@ -174,3 +176,13 @@ def test_remove_tree_of_a_missing_folder(tmp_path):
 
 def test_free_disk_of_a_folder_that_does_not_exist_yet(tmp_path):
     assert free_disk(tmp_path / "a" / "b") == shutil.disk_usage(tmp_path).free
+
+
+def test_sweep_prunes_old_cached_players(tmp_path):
+    manager, _ = make(tmp_path)
+    folder = tmp_path / "cache" / "challenge-solver"
+    folder.mkdir(parents=True)
+    for name in ("player,1.json", "player,2.json", "player,3.json"):
+        (folder / name).write_text("{}")
+    asyncio.run(manager.janitor.sweep())
+    assert len(list(folder.iterdir())) == 2

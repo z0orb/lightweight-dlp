@@ -5,7 +5,8 @@ Every ``SWEEP_INTERVAL_S`` (60 s) the janitor:
 - deletes the folder of a delivered job after a 2-minute grace (a browser may retry the fetch),
 - expires ``ready`` jobs nobody fetched within ``JOB_TTL_MIN`` and deletes their folders,
 - deletes leftover folders of failed or cancelled jobs, and folders no job owns,
-- drops job records 1 hour after they reached an end state.
+- drops job records 1 hour after they reached an end state,
+- keeps only the newest cached YouTube players of the challenge solver (ADR-0012).
 
 At startup it deletes every job folder: job state lives in memory, so nothing survives a restart.
 """
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ldlp.jobs.models import JobState
+from ldlp.ytdlp.base import prune_player_cache
 
 if TYPE_CHECKING:
     from ldlp.jobs.manager import JobManager
@@ -113,3 +115,4 @@ class Janitor:
         for path in doomed:
             if path.exists():
                 await asyncio.to_thread(remove_tree, path)
+        await asyncio.to_thread(prune_player_cache, manager.settings)

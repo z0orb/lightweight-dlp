@@ -57,3 +57,33 @@ def test_logger_trims_long_warnings():
     logger = CollectingLogger()
     logger.warning("x" * 1000)
     assert len(logger.warnings[0]) == 300
+
+
+def test_player_cache_is_enabled():
+    from yt_dlp.extractor.youtube.jsc._builtin.ejs import EJSBaseJCP
+
+    from ldlp.ytdlp import base
+
+    assert base.PLAYER_CACHE is True
+    assert EJSBaseJCP._ENABLE_PREPROCESSED_PLAYER_CACHE is True
+
+
+def test_prune_player_cache_keeps_the_newest(tmp_path):
+    import os
+
+    from ldlp.config import Settings
+    from ldlp.ytdlp.base import prune_player_cache
+
+    folder = tmp_path / "cache" / "challenge-solver"
+    folder.mkdir(parents=True)
+    for age, name in enumerate(["player,a.json", "player,b.json", "player,c.json", "lib.json"]):
+        path = folder / name
+        path.write_text("{}")
+        os.utime(path, (1_000_000 - age * 100, 1_000_000 - age * 100))
+    assert prune_player_cache(Settings(data_dir=tmp_path)) == 1
+    assert sorted(p.name for p in folder.iterdir()) == [
+        "lib.json",
+        "player,a.json",
+        "player,b.json",
+    ]
+    assert prune_player_cache(Settings(data_dir=tmp_path / "nothing")) == 0
