@@ -449,3 +449,98 @@ def _limit_primary(rows: list[dict[str, Any]]) -> None:
             primary += 1
             if primary > MAX_PRIMARY and not row["best"]:
                 row["group"] = "more"
+
+
+# --- playlists (Phase 7) ------------------------------------------------------------------------
+
+BEST_AUDIO_ID = "a:best:orig"
+BEST_AUDIO_KBPS = 140  # YouTube's best audio is Opus ~130-160 kbps or AAC 128 kbps
+# Generic video rows for playlists: (height, estimated kbps of an MP4 with audio, group). Each item
+# gets the best format up to that height, so the size is only a rough guide.
+PLAYLIST_HEIGHTS = (
+    (1080, 3500, "primary"),
+    (720, 2000, "primary"),
+    (480, 1100, "primary"),
+    (360, 700, "primary"),
+    (2160, 18000, "more"),
+    (1440, 9000, "more"),
+)
+_PLAYLIST_VIDEO_DETAIL = {
+    "mp4": "H.264 + AAC where available",
+    "mkv": "Best codec (AV1 or VP9) + Opus",
+    "webm": "VP9 + Opus",
+}
+
+
+def playlist_options(durations: list[float | None]) -> dict[str, Any]:
+    """Generic audio/video rows for a playlist: the same choice for every item.
+
+    Sizes cover every item whose duration is known (always estimated); ``kbps`` lets the page
+    estimate the size of the items it selects.
+    """
+    known = sum(d for d in durations if isinstance(d, int | float) and d > 0)
+
+    def size(kbps: float) -> int | None:
+        return round(kbps * 1000 / 8 * known) if known else None
+
+    def row(id: str, label: str, detail: str, ext: str | None, kbps: float, group: str, best=False):
+        return {
+            "id": id,
+            "label": label,
+            "detail": detail,
+            "ext": ext,
+            "size": size(kbps),
+            "size_estimated": True,
+            "best": best,
+            "group": group,
+            "kbps": round(kbps),
+        }
+
+    audio = [
+        row(
+            BEST_AUDIO_ID,
+            "Best original audio",
+            "Opus or AAC as uploaded, no conversion",
+            None,
+            BEST_AUDIO_KBPS,
+            "primary",
+            best=True,
+        )
+    ]
+    audio += [row(c.id, c.label, c.detail, c.ext, c.kbps, c.group) for c in CONVERSIONS]
+    video = []
+    for height, kbps, group in PLAYLIST_HEIGHTS:
+        video.append(
+            row(
+                f"v:{height}:mp4",
+                f"{height}p",
+                f"Up to {height}p · {_PLAYLIST_VIDEO_DETAIL['mp4']}",
+                "mp4",
+                kbps,
+                group,
+                best=height == PLAYLIST_HEIGHTS[0][0],
+            )
+            | {
+                "alt": {
+                    c: {
+                        "detail": f"Up to {height}p · {_PLAYLIST_VIDEO_DETAIL[c]}",
+                        "size": size(kbps),
+                        "size_estimated": True,
+                    }
+                    for c in ("mkv", "webm")
+                }
+            }
+        )
+    return {
+        "audio": audio,
+        "video": video,
+        "containers": list(CONTAINERS),
+        "languages": [],
+        "lang": None,
+    }
+
+
+def select_format(info: dict[str, Any], spec: str) -> dict | None:
+    """The format yt-dlp's own selector picks for ``spec`` (formats in yt-dlp's sorted order)."""
+    formats = [f for f in info.get("formats") or [] if f.get("format_id")]
+    return _select(_helper(), spec, formats)

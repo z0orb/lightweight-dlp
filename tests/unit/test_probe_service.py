@@ -233,13 +233,45 @@ def test_failed_extraction_is_not_cached():
     assert len(extractor.calls) == 2
 
 
-def test_playlist_only_link_is_rejected_without_extraction():
-    extractor = FakeExtractor()
+def test_playlist_link_is_listed():
+    extractor = FakeExtractor("youtube_playlist")
     service = make_service(extractor)
+    body = run(service.probe(normalize("https://www.youtube.com/playlist?list=PLabc12345")))
+    assert extractor.calls == ["https://www.youtube.com/playlist?list=PLabc12345"]
+    assert body["kind"] == "playlist"
+    assert body["playlist_hint"] is None
+    playlist = body["playlist"]
+    assert playlist["count"] == playlist["total"] == 100
+    assert playlist["is_mix"] is False
+    assert len(playlist["items"]) == len(playlist["durations"]) == 100
+    assert playlist["items"][0] == {
+        "index": 1,
+        "id": "B402rKl4bUg",
+        "title": "Olivia Rodrigo - the cure (Official Music Video)",
+        "duration": 315,
+    }
+    assert body["meta"]["thumbnail"] == "https://i.ytimg.com/vi/B402rKl4bUg/mqdefault.jpg"
+    assert body["meta"]["duration"] == sum(d for d in playlist["durations"] if d)
+    assert [row["id"] for row in body["audio"]][:3] == ["a:best:orig", "a:mp3:320", "a:mp3:192"]
+    assert body["video"][0]["id"] == "v:1080:mp4"
+
+
+def test_video_link_asks_for_its_playlist():
+    extractor = FakeExtractor("youtube_mix")
+    service = make_service(extractor)
+    link = normalize("https://www.youtube.com/watch?v=FUyIG3jXTwg&list=RDFUyIG3jXTwg&index=3")
+    body = run(service.probe(link, playlist=True))
+    # a mix lives next to its seed video
+    assert extractor.calls == ["https://www.youtube.com/watch?v=FUyIG3jXTwg&list=RDFUyIG3jXTwg"]
+    assert body["kind"] == "playlist"
+    assert body["playlist"]["is_mix"] is True
+    assert body["playlist"]["count"] == 50
+
+
+def test_playlist_needs_a_list():
     with pytest.raises(LdlpError) as caught:
-        run(service.probe(normalize("https://www.youtube.com/playlist?list=PLabc12345")))
-    assert caught.value.code == "playlist_unsupported"
-    assert extractor.calls == []
+        run(make_service().probe(normalize(MUSIC), playlist=True))
+    assert caught.value.code == "bad_request"
 
 
 def test_language_switch_reuses_cached_info():

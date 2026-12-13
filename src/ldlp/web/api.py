@@ -51,13 +51,14 @@ async def probe(request: Request) -> JSONResponse:
         lang = body.get("lang")
         if lang is not None and not (isinstance(lang, str) and _LANG.fullmatch(lang)):
             raise LdlpError("bad_request", "lang must be a language code")
-        if body.get("playlist", False) is not False:
-            raise LdlpError("playlist_unsupported")
+        playlist = body.get("playlist", False)
+        if not isinstance(playlist, bool):
+            raise LdlpError("bad_request", "playlist must be true or false")
         try:
             url = normalize(body.get("url"))
         except InvalidUrl as exc:
             raise LdlpError("invalid_url", str(exc)) from None
-        result = await service.probe(url, lang)
+        result = await service.probe(url, lang, playlist=playlist)
     except LdlpError as exc:
         if exc.status >= 500:
             log.warning("probe failed: %s", exc)
