@@ -8,9 +8,20 @@ low-spec VPS and focused on getting audio out of YouTube with as few clicks as p
 3. Click **Download** — your browser asks where to save, progress is shown live, and you get a green
    **Download complete** check at the end.
 
+Whole playlists download the same way, item by item into a folder you pick (or as one ZIP).
 Everything else yt-dlp can do is available behind *More options* and *All yt-dlp options*.
 
-> **Status:** under construction — see [`docs/progress.md`](docs/progress.md).
+<p>
+  <img src="docs/screenshots/ready-video.png" width="320" alt="A video ready to download: Opus 124 kbps preselected as the best quality, AAC and MP3 below, and a Download audio button">
+  <img src="docs/screenshots/playlist.png" width="320" alt="A playlist of 100 items with checkboxes, the range 1-5, 9 selected, and a Download 6 items button">
+</p>
+<p>
+  <img src="docs/screenshots/playlist-working.png" width="320" alt="A playlist downloading: two items saved, the third getting video info, the fourth waiting">
+  <img src="docs/screenshots/ready-video-light.png" width="320" alt="The same video in the light theme">
+</p>
+
+> **Status:** `v1.0.0` — the local track (Phases 0–7) is done; login and VPS deployment come when
+> the VPS exists. See [`docs/progress.md`](docs/progress.md).
 
 ## Stack
 
@@ -40,6 +51,15 @@ your network can reach it; there is no login in this mode.
   goes back.
 - **Cookies and proxy:** also in ⚙ Settings: upload a `cookies.txt` (from a throwaway account) for
   age-restricted videos and bot checks, or set an `http://` / `socks5://` proxy and test it.
+- **Playlists:** paste a playlist link, or click *Download playlist instead* under a video that is
+  part of one. Pick items with the checkboxes or a range (`1-10, 15`), choose a format for all of
+  them, and press Download. Chrome, Edge and other Chromium browsers ask for a folder and save each
+  item into a new folder named after the playlist as soon as it is ready (`03 - Song title.opus`);
+  other browsers (Firefox) download one ZIP that grows while the items arrive. An item that fails
+  (a private video, say) is listed with the reason and the rest still download. The server only
+  ever holds about one item. Lists of up to 1000 items; YouTube's auto-generated mixes are cut at
+  50.
+- **Recent downloads:** the last 10 appear under the link box; click one to fetch it again.
 - **More options** (under the formats): cover art & tags, trim, remove non-music parts
   (SponsorBlock), file name style, subtitles (video), split by chapters. Several files come as one
   ZIP.

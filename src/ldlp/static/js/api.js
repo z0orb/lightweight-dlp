@@ -50,7 +50,9 @@ async function call(method, path, body, signal, raw) {
   return res.status === 204 ? null : res.json();
 }
 
-export const probe = (url, lang, signal) => call('POST', '/api/probe', lang ? { url, lang } : { url }, signal);
+/** Probe a link; `playlist` lists the playlist a video link belongs to (Phase 7). */
+export const probe = (url, lang, signal, playlist) =>
+  call('POST', '/api/probe', { url, ...(lang ? { lang } : {}), ...(playlist ? { playlist } : {}) }, signal);
 export const createJob = (body) => call('POST', '/api/jobs', body);
 export const getJob = (id) => call('GET', `/api/jobs/${id}`);
 /** Cancel or discard a job; errors don't matter (the job may be gone already). */
@@ -67,7 +69,7 @@ export const resetYtdlp = () => call('POST', '/api/system/ytdlp/reset', {});
 export const updateLog = (after) => call('GET', `/api/system/ytdlp/update?after=${after}`);
 export const proxyTest = (proxy) => call('POST', '/api/system/proxy-test', { proxy });
 
-const EVENTS = ['state', 'stage', 'progress', 'log', 'ready', 'delivered', 'error', 'cancelled'];
+const EVENTS = ['state', 'stage', 'progress', 'log', 'item', 'ready', 'delivered', 'error', 'cancelled'];
 const END_STATES = ['delivered', 'error', 'cancelled', 'expired'];
 
 /**

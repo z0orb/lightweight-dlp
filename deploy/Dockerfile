@@ -85,8 +85,10 @@ WORKDIR /app
 VOLUME /data
 EXPOSE 8000
 
+# A bare socket instead of urllib: the check runs inside the container's memory limit every 30 s
+# (8 MB instead of 14 MB; it can coincide with a job's peak).
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=4)"]
+    CMD ["python", "-I", "-S", "-c", "import socket; s = socket.create_connection(('127.0.0.1', 8000), 4); s.sendall(b'GET /healthz HTTP/1.0\\r\\nHost: 127.0.0.1\\r\\n\\r\\n'); assert s.recv(16).startswith(b'HTTP/1.1 200')"]
 
 # `python -m ldlp serve` (not bare uvicorn): it switches to a staged yt-dlp update, puts
 # <data>/pylib first on sys.path, configures the app's loggers and bounds the graceful shutdown.

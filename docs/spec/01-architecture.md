@@ -59,6 +59,27 @@ absent in local mode: the browser talks to the container's published port direct
    last byte is sent.
 5. "Download complete ✓" → `DELETE /api/jobs/<id>` → folder removed immediately (janitor is the safety net).
 
+**Playlists (Phase 7).** The probe lists the playlist flat (`extract_flat="in_playlist"`,
+`playlistend` 1000, a mix 50) and keeps only `id, url, title, duration, ie_key, _type, channel,
+uploader` and the 1-based `index` per item (`probe.compact_playlist`), so a long list stays small in
+the cache. Download: Chromium opens `showDirectoryPicker()` at the click; `POST /api/jobs
+{probe_id, option_id, options: {items}}` writes `playlist.json` (the selected entries) into the job
+folder; the worker (`download.run_playlist`) goes through them in order:
+
+```
+for each selected item:
+  wait while > 1 finished item folder waits for the browser (polls 0.25 s; JOB_TTL_MIN → expired)
+  <job>/item-00003/ ← download.run(url=item, extra_info={playlist_index, playlist_title, …})
+  delete everything in the folder but the finished file; report item "ready" (or "error" and go on)
+  gc + malloc_trim
+```
+
+The server turns item messages into `item` events. The page fetches each ready item from
+`/api/jobs/<id>/items/<n>/file` and writes it into the chosen folder; the last byte deletes the
+item folder, which lets the worker start the next one. Without a folder picker the page starts the
+browser's download of `/api/jobs/<id>/zip` at once; `web/zipstream.py` waits for ready items, adds
+each to a stored ZIP streamed by `zipfile` into an unseekable sink, and deletes it right after.
+Disk use: the item downloading plus at most one finished item.
 ## Job state machine
 
 ```
@@ -72,14 +93,21 @@ queued ──▶ preparing ──▶ downloading ──▶ processing ──▶ 
   and the page probes again (ADR-0003, Phase 2 note).
 - `processing`: any yt-dlp postprocessor (extract audio, merge, embed metadata/thumbnail).
 - `expired`: `ready` but not fetched within `JOB_TTL_MIN`.
+- A playlist job (Phase 7) goes `queued → downloading` (label "Downloading N items") and stays
+  there while its items run; each item has its own small state (`queued → preparing → downloading →
+  processing → ready → delivered`, or `error`). The job is `ready` when the worker went through
+  every item (`error` / `playlist_failed` if none succeeded) and `delivered` when no finished item
+  is left to fetch, or when the ZIP stream ended.
 - Job records stay in memory for 1 h after reaching an end state (for status queries), then are dropped.
 
 ## Data directory (`LDLP_DATA_DIR`, `/data` in the container)
 
 ```
 /data/
-  jobs/<job_id>/        info.json, output file(s); deleted after delivery
-  cache/                yt-dlp cachedir (player JS solutions), options catalog per yt-dlp version
+  jobs/<job_id>/        info.json, output file(s); deleted after delivery. A playlist job: playlist.json
+                        and item-NNNNN/ folders, each deleted once its item is delivered (Phase 7)
+  cache/                yt-dlp cachedir (player JS solutions; challenge-solver/player,…json: YouTube's
+                        preprocessed player, the newest two kept, ADR-0012)
   secrets/cookies.txt   managed cookies file (0600, folder 0700), Phase 5
   pylib/                yt-dlp installed by the in-app updater; put first on sys.path at startup (Phase 5)
   pylib.next/           an update being installed, or installed and waiting for the next start
@@ -109,12 +137,13 @@ app.py             create_app(): routes, middleware, lifespan (start/stop JobMan
 urls.py            link cleanup (pure functions, no I/O)
 ytdlp/             every yt-dlp touchpoint (ADR-0009)
   base.py          base YoutubeDL params, logger adapter, JS runtime / cache / proxy wiring
-  probe.py         extract + sanitize + reduce
+  probe.py         extract + sanitize + reduce; playlists listed flat and compacted (Phase 7)
   formats.py       option list, size estimates, best selection
   params.py        job spec → YoutubeDL params (output forced into the job folder), More
                    options, merging the user's checked flags (Phase 6)
   download.py      runs one download inside the worker: info.json → download_with_info_file,
-                   yt-dlp hooks → stage/progress/log reports; several files → one ZIP (Phase 6)
+                   yt-dlp hooks → stage/progress/log reports; several files → one ZIP (Phase 6);
+                   run_playlist: the items one by one, waiting for room (Phase 7)
   update.py        versions, PyPI check, pip command, reading a staged install's version (Phase 5)
   cookies.py       cookies.txt validation and storage (Phase 5)
   proxy.py         proxy address check, masking and test request (Phase 5)
@@ -122,7 +151,7 @@ ytdlp/             every yt-dlp touchpoint (ADR-0009)
   catalog.py       option catalog from yt-dlp's parser, with the guard's reasons (Phase 6)
   errors.py        yt-dlp exception/message → error code mapping
 jobs/
-  models.py        Job, JobState, Event
+  models.py        Job, JobState, Event; Item, ItemState for playlist jobs (Phase 7)
   manager.py       slots and waiting line, registry, worker lifecycle, cancel
   worker.py        child process entry point, pipe protocol, process-tree kill
   janitor.py       cleanup loop, disk guard
@@ -135,6 +164,7 @@ web/
                    relative imports stay in one version); the icon sprite is inlined into the page
   sse.py           SSE response helper
   delivery.py      file response that reports "delivered" after the last byte
+  zipstream.py     a playlist's items as one stored ZIP, streamed while they arrive (Phase 7)
   auth.py          login, session cookie (Phase 8)
   security.py      local safety baseline (Phase 3: Host allow-list, Origin check, JSON-only API
                    POSTs, as a plain ASGI middleware so streams pass untouched); headers, SSRF
@@ -189,7 +219,8 @@ job log shows yt-dlp's debug lines too.
 **Several files.** When `split_chapters`, subtitle files or flags that keep extra files are on
 (`params.is_multi_file`, known before the job starts), the worker packs every file in the job folder
 (except `info.json` and unfinished parts) into a stored ZIP named after the video and deletes the
-parts. Playlists (Phase 7) stream their ZIP instead.
+parts. Playlists (Phase 7) stream their ZIP instead (`web/zipstream.py`), and an item that makes
+several files becomes a ZIP of its own inside the playlist.
 
 **Size estimates**
 - Original streams: `filesize`, else `filesize_approx`, else `abr × duration / 8` (estimated).
@@ -219,7 +250,13 @@ parts. Playlists (Phase 7) stream their ZIP instead.
 `proxy` is `LDLP_PROXY`, else the one from `settings.json`; a job's worker gets the settings in
 force when it starts. Output
 template and paths are always set by the server. Probes also set `extract_flat="in_playlist"` so a
-playlist result comes back cheaply (Phase 1 rejects it; Phase 7 lists it).
+playlist result comes back cheaply, and `playlistend` (1000; 50 for a mix). A probe whose link
+carries `list=` (the playlist form) sets `noplaylist=False`.
+
+Importing `ytdlp/base.py` turns on yt-dlp's cache of YouTube's preprocessed player for the
+challenge solver (ADR-0012): Deno then needs ~127 MB and ~3 s per solve instead of ~370 MB and
+6–8 s. After each probe, and between playlist items, `release_memory()` calls glibc's
+`malloc_trim(0)`, so the large strings of an extraction don't stay in the process.
 
 ## Configuration (`LDLP_*` environment variables)
 

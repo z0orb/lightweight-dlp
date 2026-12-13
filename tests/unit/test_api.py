@@ -48,7 +48,12 @@ def test_probe_ok():
         ({"url": 42}, 400, "invalid_url"),
         ({"url": URL, "lang": "../etc"}, 400, "bad_request"),
         ({"url": URL, "lang": 5}, 400, "bad_request"),
-        ({"url": URL, "playlist": True}, 422, "playlist_unsupported"),
+        (
+            {"url": "https://www.youtube.com/watch?v=FUyIG3jXTwg", "playlist": True},
+            400,
+            "bad_request",
+        ),
+        ({"url": URL, "playlist": "yes"}, 400, "bad_request"),
         (["not", "an", "object"], 400, "bad_request"),
     ],
 )

@@ -37,6 +37,9 @@ Request:
 
 Optional `"lang": "de"` asks for the audio options of another audio language (one of `languages[].code`).
 It is answered from the cache without a new extraction; an unknown code falls back to the default.
+`"playlist": true` (Phase 7) lists the playlist a video link belongs to (its `list=`) instead of the
+video; a link without one is `400 bad_request`. A playlist link (`/playlist?list=…`) is listed
+without it.
 
 Response `200`:
 ```json
@@ -85,11 +88,55 @@ Response `200`:
 - `warnings`: up to 5 yt-dlp warnings, as plain strings.
 - `meta.artist` / `meta.track` (Phase 6): YouTube Music's fields when present, for the "Artist -
   Title" name the save dialog suggests.
-- `kind: "playlist"` responses (Phase 7) add `playlist: {id, title, count, items:[{index,id,title,duration}]}`
-  and use generic audio/video options.
-- Errors: `400 invalid_url` / `bad_request`, `422` for extraction failures (codes below) and for
-  playlist links until Phase 7 (`playlist_unsupported`, also for `"playlist": true`), `502 network`,
-  `503 busy` with `Retry-After: 5` if too many extractions are waiting (4 per probe thread).
+- `playlist_hint` is only set for a video (`kind: "video"`) whose link carried a `list=`.
+- Errors: `400 invalid_url` / `bad_request`, `422` for extraction failures (codes below),
+  `502 network`, `503 busy` with `Retry-After: 5` if too many extractions are waiting (4 per probe
+  thread).
+
+#### Playlists (Phase 7)
+
+A playlist is listed flat (`extract_flat: "in_playlist"`): yt-dlp reads the list, not its items.
+At most 1000 items are listed (an auto-generated mix: 50, since YouTube's mixes never end). The
+listing link: `https://www.youtube.com/playlist?list=<id>`; a mix (`RD…`) keeps its seed video,
+`https://www.youtube.com/watch?v=<id>&list=<RD…>` (YouTube refuses `/playlist?list=RD…`).
+
+```json
+{
+  "probe_id": "p_Lq0…",
+  "canonical_url": "https://www.youtube.com/playlist?list=PLHg022HMFzFCJNn0WN7UM0_0uY109bcv2",
+  "playlist_hint": null,
+  "kind": "playlist",
+  "meta": { "id": "PLHg…", "title": "Top 100 Songs 2026 …", "channel": "#MusicPlaylist LIT",
+            "duration": 20645, "thumbnail": "https://i.ytimg.com/vi/B402rKl4bUg/mqdefault.jpg",
+            "artist": null, "track": null },
+  "playlist": {
+    "id": "PLHg…", "title": "Top 100 Songs 2026 …", "count": 100, "total": 100, "is_mix": false,
+    "items": [ { "index": 1, "id": "B402rKl4bUg", "title": "Olivia Rodrigo - the cure …", "duration": 315 } ],
+    "durations": [315, 239, null, …]
+  },
+  "audio": [
+    { "id": "a:best:orig", "label": "Best original audio", "detail": "Opus or AAC as uploaded, no conversion",
+      "ext": null, "size": 361235000, "size_estimated": true, "best": true, "group": "primary", "kbps": 140 },
+    { "id": "a:mp3:320", "label": "MP3 · 320 kbps", "…": "…", "kbps": 320 }
+  ],
+  "video": [
+    { "id": "v:1080:mp4", "label": "1080p", "detail": "Up to 1080p · H.264 + AAC where available",
+      "ext": "mp4", "size": …, "size_estimated": true, "best": true, "group": "primary", "kbps": 3500,
+      "alt": { "mkv": { "detail": "Up to 1080p · Best codec (AV1 or VP9) + Opus", "size": …, "size_estimated": true },
+               "webm": { "…": "…" } } }
+  ],
+  "containers": ["mp4", "mkv", "webm"], "languages": [], "lang": null, "warnings": []
+}
+```
+- `items`: the first 200 (`index` is the 1-based position); `count` is how many are listed and can
+  be downloaded, `total` what the site reports when that is more (a 5000-item list: `count` 1000).
+  `durations` has one entry per listed item (`null` when unknown), so the page can estimate any
+  selection: `kbps × 125 × seconds` bytes.
+- `title` and `duration` can be `null` for items YouTube hides (a private video shows only its id).
+- Options are the same for every item: `a:best:orig` (each video's best audio stream, no
+  conversion; also valid for single videos), the conversions, and `v:<height>:<container>` for
+  2160/1440/1080/720/480/360 ("the best up to that height"). Sizes are estimates over the items
+  whose duration is known.
 
 ### `POST /api/jobs` (Phase 2)
 
@@ -109,7 +156,10 @@ Request:
   (cleaned like a probe link; the worker extracts first and the job shows a `preparing` stage).
 - `option_id` must be one the video has: an `a:orig:<id>` format that exists, a conversion from
   the table, a `v:<height>:<container>` height that exists, or the file's own `v:best:<ext>`.
-- `options` (all optional; unknown keys are `invalid_option`; Phase 7 adds `items`):
+- `options` (all optional; unknown keys are `invalid_option`):
+  - `items` (Phase 7, playlist probes only): the 1-based item numbers to download, 1–5000 of
+    them (default: every listed item). A number that isn't listed, or `items` for a single video,
+    is `invalid_option`.
   - `embed_meta` / `embed_thumb`: booleans; default `true` for audio, `false` for video; cover art
     is skipped where the container can't hold it (WAV, WebM).
   - `lang`: an audio language code from the probe, used by converted audio and video rows; falls
@@ -145,6 +195,23 @@ flags' `-o`; valid on Windows) evaluated for the expected extension; `null` for 
 title isn't known yet) and when overriding flags make the extension unknown. The `ready` event's
 `filename` is the authoritative name.
 
+**Playlist jobs (Phase 7)** — a `probe_id` of a playlist probe. Only `a:best:orig`, the conversions
+and `v:<height>:<container>` are accepted (`invalid_option` otherwise). The items run one after
+another in one worker, each extracted and downloaded like a job from a link, with every More option
+applied per item (the page hides Trim). Files are named `%(playlist_index)0Nd - %(title,id).110B.%(ext)s`
+(N: at least 2, the digits of the list's length) unless `filename_tpl` or the flags' `-o` say
+otherwise. A failing item is reported and the next one starts. The response adds the items and
+the ZIP's address; `file_url` is `null` and `suggested_name` is the ZIP's name:
+```json
+{ "job_id": "j_…", "events_url": "/api/jobs/j_…/events", "file_url": null,
+  "suggested_name": "Top 100 Songs 2026 ….zip", "kind": "playlist",
+  "zip_url": "/api/jobs/j_…/zip", "items": [12, 13, 14] }
+```
+Before an item starts, the worker waits while more than one finished item still waits for the
+browser (a fetch deletes the item's folder), so the server holds about one item: the one
+downloading plus at most one finished. Nobody fetching for `JOB_TTL_MIN` ends the job with
+`expired`.
+
 Errors: `400 bad_request` (neither or both of `probe_id`/`url`, malformed values), `400
 invalid_url`, `422 playlist_unsupported`, `404 probe_expired` (client re-probes),
 `422 invalid_option`, `507 disk_full` (below `MIN_FREE_DISK`).
@@ -159,6 +226,9 @@ Snapshot:
 ```
 `progress` is set only while downloading; `position` only while queued; `error` has the shape of
 an error body. Unknown or forgotten jobs (records are kept 1 h after the end): `404 not_found`.
+A playlist job adds `"playlist": {"id", "title", "count", "done", "failed"}` and
+`"items": [{"index", "title", "state", "filename", "size", "error"}]` (item states: `queued`,
+`preparing`, `downloading`, `processing`, `ready`, `delivered`, `error`).
 
 ### `GET /api/jobs/{id}/events` (Phase 2) — Server-Sent Events
 
@@ -173,7 +243,8 @@ A `: ping` comment is sent every 15 s. Progress events are throttled to ≤ 4 pe
 | `stage` | `{ "stage": "downloading", "label": "Downloading from YouTube" }` — when the stage or its label changes |
 | `progress` | `{ "stage": "downloading", "pct": 42.1, "bytes": 1720000, "total": 4089012, "speed": 1250000, "eta": 2 }` |
 | `log` | `{ "level": "info", "msg": "[youtube] FUyIG3jXTwg: Downloading webpage", "ts": 1765540000.12 }` |
-| `ready` | `{ "filename": "Song title.opus", "size": 4120000, "file_url": "/api/jobs/…/file" }` |
+| `item` | Playlists: `{ "index": 3, "state": "downloading", "label": "Downloading from YouTube" }`; `ready` adds `filename`, `size`, `file_url` (`/api/jobs/…/items/3/file`); `error` has `error` (an error body); `delivered` |
+| `ready` | `{ "filename": "Song title.opus", "size": 4120000, "file_url": "/api/jobs/…/file" }`; a playlist: `{ "finished": 9, "failed": 1, "filename": "….zip", "zip_url": "/api/jobs/…/zip" }` once the worker went through every item |
 | `delivered` | `{}` |
 | `error` | `{ "code": "network", "message": "…", "hint": "…", "detail": "…" }` |
 | `cancelled` | `{}` |
@@ -186,6 +257,10 @@ A `: ping` comment is sent every 15 s. Progress events are throttled to ≤ 4 pe
   "Merging video and audio" / "Adding cover art & tags" / "Adding tags", "Ready".
 - `position`: 1 = next in line. The first `queued` event has `position: 0` when a slot is free and
   the job starts at once.
+- A playlist job stays `downloading` (label "Downloading N items") until its worker is done, then
+  `ready`, then `delivered` once no finished item is left to fetch (or the ZIP was sent). If every
+  item failed, the job ends in `error` with `playlist_failed`. Its `progress` events carry
+  `"item": 3` and cover that item.
 - `progress`: `pct`, `total` and `eta` are `null` when the size is unknown. For a video it covers
   both downloaded parts (video, then audio) as one bar. `processing` has no progress (ffmpeg doesn't
   report it): the UI shows an indeterminate bar.
@@ -202,6 +277,25 @@ handed to the connection and the client is still there; `HEAD` doesn't count. Th
 available for a 2-minute grace after delivery (a browser retry works). `409 not_ready` while the
 job is queued or running, `410 expired` once the file is gone (expired, cancelled, failed, or
 deleted after delivery).
+
+### `GET /api/jobs/{id}/items/{n}/file` (Phase 7)
+One finished playlist item, like `/file` (same headers, whole file only). Once its last byte went
+out the item is `delivered` and its folder is deleted at once (no grace: the worker waits for the
+room). `404 not_found` for an item the job doesn't have, `409 not_ready` while it is queued or
+running, `410 expired` once it failed, was delivered, or was taken by the ZIP.
+
+### `GET /api/jobs/{id}/zip` (Phase 7)
+The playlist's items as one ZIP, **streamed while they arrive**: it answers at once (the browser's
+own download starts at the click) and adds each item as soon as it is ready, deleting it right
+after, so the disk holds about one item. Stored, not compressed (media doesn't compress); written
+by Python's `zipfile` into an unseekable stream (sizes in data descriptors, ZIP64 where needed).
+`Content-Type: application/zip`, `Content-Disposition` with the playlist's name, no
+`Content-Length`. The job is `delivered` once the last byte went out with the client still
+connected. A browser that stops the download cancels the job (the rest could never be fetched);
+a job that ends early (cancelled, failed) ends the response without the ZIP's closing bytes, so
+the browser reports a failed download instead of saving a truncated archive. `404 not_found` for
+a single-video job, `409 zip_busy` while another ZIP stream runs, `410 expired` for a job that
+already ended.
 
 ### `DELETE /api/jobs/{id}` (Phase 2)
 - Queued: leaves the line (the jobs behind it move up).
@@ -330,7 +424,6 @@ Every option of yt-dlp's parser (`ytdlp/catalog.py`), built on first request and
 | Endpoint | Phase |
 |---|---|
 | `GET /login`, `POST /login`, `POST /logout` | P8 |
-| `GET /api/jobs/{id}/items/{n}/file`, `GET /api/jobs/{id}/zip` | P7 |
 
 ## Error codes
 
@@ -341,7 +434,9 @@ Every option of yt-dlp's parser (`ytdlp/catalog.py`), built on first request and
 | `forbidden_origin` | 403 | This request came from another website. | Use the tool from its own page. |
 | `unsupported_media_type` | 415 | The request must be sent as JSON. | Reload the page and try again. |
 | `invalid_url` | 400 | That doesn't look like a link. | Paste a full link starting with https:// |
-| `playlist_unsupported` | 422 | Playlist links aren't supported yet. | Paste a link to a single video. (until Phase 7) |
+| `playlist_unsupported` | 422 | This link is a playlist, not a single video. | Paste the link in the link box to see the playlist's items. (a `url` job with a playlist link; a playlist item that is itself a playlist) |
+| `playlist_failed` | 422 | None of the playlist's items could be downloaded. | Open Details to see why each one failed. |
+| `zip_busy` | 409 | The ZIP is already being downloaded. | Wait for that download to finish. |
 | `unsupported` | 422 | yt-dlp doesn't support this site or link. | Check the link, or try the page the video is on. |
 | `unavailable` | 422 | This video isn't available. | It may have been removed or blocked. |
 | `private` | 422 | This video is private. | Only the uploader can see it. |

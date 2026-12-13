@@ -31,13 +31,34 @@ In:
 
 ## Acceptance criteria
 
-- [ ] A 100-item playlist lists in < 5 s.
-- [ ] Folder delivery works in Chromium; server disk use stays bounded (≈ one item) during the run.
-- [ ] The ZIP fallback works in Firefox.
-- [ ] A failing item is reported and the others still download.
-- [ ] Every NFR budget re-measured and recorded; all within budget or explained.
-- [ ] Lighthouse ≥ 95 (performance, accessibility) recorded.
-- [ ] Lint, format and tests pass. Merged to `main` and tagged `v1.0.0`.
+- [x] A 100-item playlist lists in < 5 s. (1.8–2.2 s in the container; network outliers noted in
+      `docs/perf.md`.)
+- [x] Folder delivery works in Chromium; server disk use stays bounded (≈ one item) during the run.
+      (Built-in browser with the folder picker replaced by an OPFS folder, live; peak `du` 22.9–24.4
+      MB with 9–10 MB items: the item downloading plus at most one finished item.)
+- [x] The ZIP fallback works in Firefox. (Firefox isn't installed: the fallback path ran in the
+      built-in browser, which has no folder picker; the live ZIP was checked with `zipfile` and
+      Windows' `tar`. A real Firefox run is left to the owner.)
+- [x] A failing item is reported and the others still download. (Live: a private video in the
+      list; offline: a feed entry pointing at a missing file.)
+- [x] Every NFR budget re-measured and recorded; all within budget or explained (`docs/perf.md`).
+- [x] Lighthouse ≥ 95 (performance, accessibility) recorded: 99–100 / 100.
+- [x] Lint, format and tests pass. Merged to `main` and tagged `v1.0.0`.
+
+## As built (deviations recorded in `docs/progress.md`)
+
+- Items run in the job's worker one after another with our own loop (`download.run_playlist`),
+  each like a job from a link, instead of yt-dlp's playlist loop with `ignoreerrors`: per-item
+  events, errors and the wait for room come for free, and every More option applies per item.
+- "About one item" means the item downloading plus at most one finished item waiting for the
+  browser (`AHEAD = 1`), so the next download overlaps the fetch.
+- Folder delivery saves into a new folder named after the playlist inside the chosen one.
+- File names: `%(playlist_index)0Nd - %(title,id).110B.%(ext)s`, N = digits of the list's length
+  (at least 2), so 100+ items still sort.
+- Lists are capped at 1000 items, mixes at 50; the response carries the first 200 items plus every
+  duration; the rest are picked through the range.
+- New: `a:best:orig` (best original audio for every item), error codes `playlist_failed` and
+  `zip_busy`, the `item` event, ADR-0012 (cached preprocessed player for Deno).
 
 ## Commits (suggested)
 

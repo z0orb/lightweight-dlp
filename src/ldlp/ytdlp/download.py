@@ -4,13 +4,22 @@ A job from a probe already has ``<job>/info.json`` (the cached probe info), so t
 with ``YoutubeDL.download_with_info_file`` and no second extraction. A job from a bare URL extracts
 first (the ``preparing`` stage), writes the same file and continues the same way.
 
+A playlist job (Phase 7) runs :func:`run_playlist`: each selected item is extracted and downloaded
+like a job from a URL, in a folder of its own (``item-00003``). Before the next item starts, the
+worker waits until at most ``AHEAD`` finished items are still waiting for the browser, so the
+server's disk holds about one item (the browser's fetch deletes a delivered item's folder). A
+failing item is reported and the next one starts (what yt-dlp's ``ignoreerrors`` would do).
+
 Progress, postprocessor and log callbacks go to a :class:`Reporter`; the worker forwards them over
 its pipe. Nothing here knows about processes.
 """
 
+import gc
 import json
+import shutil
 import time
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -21,10 +30,14 @@ from ldlp.config import Settings
 from ldlp.urls import site_name
 from ldlp.ytdlp import guard
 from ldlp.ytdlp import params as job_params
-from ldlp.ytdlp.base import CollectingLogger, base_params
-from ldlp.ytdlp.errors import LdlpError, classify_message
+from ldlp.ytdlp.base import CollectingLogger, base_params, release_memory
+from ldlp.ytdlp.errors import LdlpError, classify_message, from_exception
 
 INFO_FILE = "info.json"
+PLAYLIST_FILE = "playlist.json"  # a playlist job's selected items (written by the server)
+ITEM_PREFIX = "item-"
+AHEAD = 1  # finished items that may wait for the browser while the next one downloads
+ROOM_POLL_S = 0.25
 _MAX_LOG_LEN = 1000
 # Postprocessors that run before the download or are bookkeeping: they don't start "processing".
 _QUIET_PPS = {
@@ -47,6 +60,10 @@ class Reporter(Protocol):
     def log(self, level: str, msg: str) -> None: ...
 
 
+class PlaylistReporter(Reporter, Protocol):
+    def send(self, message: dict[str, Any]) -> None: ...
+
+
 def download_label(info: dict[str, Any]) -> str:
     return f"Downloading from {site_name(info.get('webpage_url'))}"
 
@@ -59,8 +76,12 @@ def run(
     report: Reporter,
     *,
     url: str | None = None,
+    extra_info: dict[str, Any] | None = None,
 ) -> Path:
-    """Download one job into ``job_dir`` and return the finished file (a ZIP for several)."""
+    """Download one job into ``job_dir`` and return the finished file (a ZIP for several).
+
+    ``extra_info`` is merged into the video's info (a playlist item's ``playlist_index``…).
+    """
     user = guard.require(list(options.argv)) if options.argv else None
     logger = _ForwardingLogger(report, job_dir, verbose=bool(user and user.params.get("verbose")))
     info_path = job_dir / INFO_FILE
@@ -68,6 +89,9 @@ def run(
         _extract(settings, url, info_path, logger)
 
     info = json.loads(info_path.read_text(encoding="utf-8"))
+    if extra_info:
+        info.update(extra_info)
+        info_path.write_text(json.dumps(info, separators=(",", ":")), encoding="utf-8")
     option = job_params.parse_option(option_id)
     job_params.check_option(option, info)
     job_params.check_options(option, options, info)
@@ -96,6 +120,143 @@ def run(
     if not path.is_file() or not path.resolve().is_relative_to(job_dir.resolve()):
         raise LdlpError("internal", f"yt-dlp reported an unexpected file: {path.name}")
     return path
+
+
+def item_dir(job_dir: Path, index: int) -> Path:
+    return job_dir / f"{ITEM_PREFIX}{index:05d}"
+
+
+def run_playlist(
+    settings: Settings,
+    job_dir: Path,
+    option_id: str,
+    options: job_params.JobOptions,
+    report: PlaylistReporter,
+    *,
+    ahead: int = AHEAD,
+    wait_s: float | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+) -> tuple[int, int]:
+    """Download a playlist job's items one by one; returns ``(finished, failed)``.
+
+    Item messages: ``{"t": "item", "index": 3, "state": "preparing" | "downloading" |
+    "processing", "label": …}``, then ``"ready"`` with ``path`` and ``size``, or ``"error"``
+    with the error fields. Progress carries ``"item": 3``.
+    """
+    data = json.loads((job_dir / PLAYLIST_FILE).read_text(encoding="utf-8"))
+    entries = data["entries"]
+    wait_s = settings.job_ttl_min * 60 if wait_s is None else wait_s
+    finished = failed = 0
+    for position, entry in enumerate(entries, 1):
+        index = int(entry["index"])
+        _wait_for_room(job_dir, ahead, wait_s, sleep)
+        if shutil.disk_usage(job_dir).free < settings.min_free_disk:
+            raise LdlpError("disk_full", "The server ran low on disk space during the playlist.")
+        folder = item_dir(job_dir, index)
+        folder.mkdir()
+        item = _ItemReporter(report, index)
+        report.log(
+            "info", f"[ldlp] Item {position} of {len(entries)}: {entry.get('title') or index}"
+        )
+        item.stage("preparing", "Getting video info")
+        try:
+            if not entry.get("url"):
+                raise LdlpError("unavailable", "The playlist gives no link for this item.")
+            extra = _playlist_fields(data, entry, position)
+            path = run(
+                settings, folder, option_id, options, item, url=entry["url"], extra_info=extra
+            )
+            _keep_only(folder, path)
+            item.ready(path)
+        except Exception as exc:
+            error = from_exception(exc)
+            report.log("error", f"[ldlp] Item {index} failed: {error.to_dict()['message']}")
+            item.failed(error)
+            shutil.rmtree(folder, ignore_errors=True)
+            failed += 1
+            continue
+        finally:
+            gc.collect()  # the item's info and player script; the next Deno run needs the room
+            release_memory()
+        finished += 1
+    return finished, failed
+
+
+def _keep_only(folder: Path, path: Path) -> None:
+    """Delete everything in an item's folder but its finished file (info.json, leftovers).
+    Compared resolved: yt-dlp reports an absolute path, the folder may be relative."""
+    keep = path.resolve()
+    for leftover in folder.rglob("*"):
+        if leftover.is_file() and leftover.resolve() != keep:
+            leftover.unlink(missing_ok=True)
+
+
+def _playlist_fields(data: dict[str, Any], entry: dict[str, Any], position: int) -> dict[str, Any]:
+    """The fields yt-dlp's own playlist loop adds to each item (for file name templates)."""
+    return {
+        "playlist": data.get("title"),
+        "playlist_title": data.get("title"),
+        "playlist_id": data.get("id"),
+        "playlist_index": int(entry["index"]),
+        "playlist_count": data.get("count"),
+        "n_entries": data.get("count"),
+        "playlist_autonumber": position,
+    }
+
+
+def _wait_for_room(
+    job_dir: Path, ahead: int, wait_s: float, sleep: Callable[[float], None]
+) -> None:
+    """Wait while more than ``ahead`` finished items wait for the browser (their folders go when
+    they are delivered). Nobody fetching for ``wait_s`` ends the job."""
+    waited = 0.0
+    while sum(1 for p in job_dir.glob(f"{ITEM_PREFIX}*") if p.is_dir()) > ahead:
+        if waited >= wait_s:
+            raise LdlpError("expired", "Nobody fetched the finished items in time.")
+        sleep(ROOM_POLL_S)
+        waited += ROOM_POLL_S
+
+
+class _ItemReporter:
+    """A job's reporter for one playlist item: stages become item states, progress gets the
+    item number."""
+
+    def __init__(self, report: PlaylistReporter, index: int) -> None:
+        self._report = report
+        self._index = index
+
+    def stage(self, stage: str, label: str) -> None:
+        self._report.send({"t": "item", "index": self._index, "state": stage, "label": label})
+
+    def progress(self, data: dict[str, Any], *, force: bool = False) -> None:
+        self._report.progress({**data, "item": self._index}, force=force)
+
+    def log(self, level: str, msg: str) -> None:
+        self._report.log(level, msg)
+
+    def ready(self, path: Path) -> None:
+        self._report.send(
+            {
+                "t": "item",
+                "index": self._index,
+                "state": "ready",
+                "path": str(path),
+                "size": path.stat().st_size,
+            }
+        )
+
+    def failed(self, error: LdlpError) -> None:
+        self._report.send(
+            {
+                "t": "item",
+                "index": self._index,
+                "state": "error",
+                "code": error.code,
+                "detail": error.detail,
+                "message": error.message,
+                "hint": error.hint,
+            }
+        )
 
 
 def merge_params(base: dict[str, Any], plan: dict[str, Any]) -> dict[str, Any]:

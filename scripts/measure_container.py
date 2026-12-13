@@ -4,6 +4,11 @@ Run from the host while the compose service is up (it restarts the container fir
 resets the cgroup's ``memory.peak``):
 
     uv run python scripts/measure_container.py [--option a:mp3:320] [--url …]
+        [--playlist URL --items 1-5]
+
+With ``--playlist`` it also lists that playlist and downloads the items the way the page's folder
+delivery does (each item fetched as soon as it is ready), sampling memory and the disk use of the
+job folders (Phase 7: about one item at a time).
 
 Memory is read from the container's cgroup (v2). Two views are reported, because they differ a
 lot: ``docker stats`` (the spec's method) counts *active page cache* — the ffmpeg, ffprobe and Deno
@@ -111,16 +116,19 @@ def probe(url: str) -> tuple[float, dict]:
     return elapsed, body
 
 
-class Sampler(threading.Thread):
-    """Reads the working set inside the container every 100 ms; keeps the maximum."""
+WORKING_SET = "awk '/^(anon|kernel|shmem) /{s+=$2} END{print s}' /sys/fs/cgroup/memory.stat"
+JOBS_DISK = "du -sb /data/jobs | cut -f1"
 
-    def __init__(self, container: str) -> None:
+
+class Sampler(threading.Thread):
+    """Runs ``command`` inside the container every 100 ms (default: the working set); keeps the
+    maximum of the numbers it prints."""
+
+    def __init__(self, container: str, command: str = WORKING_SET, name: str = "mem") -> None:
         super().__init__(daemon=True)
-        script = (
-            f"rm -f {STOP_FILE}; while [ ! -e {STOP_FILE} ]; do "
-            "awk '/^(anon|kernel|shmem) /{s+=$2} END{print s}' /sys/fs/cgroup/memory.stat; "
-            f"sleep 0.1; done; rm -f {STOP_FILE}"
-        )
+        stop = f"{STOP_FILE}-{name}"
+        script = f"rm -f {stop}; while [ ! -e {stop} ]; do {command}; sleep 0.1; done; rm -f {stop}"
+        self._stop_file = stop
         self._container = container
         self._proc = subprocess.Popen(  # noqa: S603 - fixed executable
             ["docker", "exec", container, "sh", "-c", script],  # noqa: S607
@@ -136,7 +144,7 @@ class Sampler(threading.Thread):
 
     def stop(self) -> None:
         # Ending the docker exec client would leave the loop running inside the container.
-        docker("exec", self._container, "touch", STOP_FILE)
+        docker("exec", self._container, "touch", self._stop_file)
         self._proc.wait(timeout=10)
 
 
@@ -169,12 +177,65 @@ def run_job(probe_id: str, option: str) -> dict:
     }
 
 
+def run_playlist(container: str, url: str, items: str, option: str) -> dict:
+    """List a playlist, then download ``items`` fetching each one as soon as it is ready."""
+    start = time.perf_counter()
+    status, body = request("POST", "/api/probe", {"url": url, "playlist": True})
+    listed = time.perf_counter() - start
+    if status != 200 or not isinstance(body, dict) or body.get("kind") != "playlist":
+        raise SystemExit(f"playlist probe failed: {status} {body!r}")
+    first, _, last = items.partition("-")
+    wanted = list(range(int(first), int(last or first) + 1))
+    memory_sampler = Sampler(container)
+    disk_sampler = Sampler(container, JOBS_DISK, "disk")
+    memory_sampler.start()
+    disk_sampler.start()
+    time.sleep(0.5)
+    start = time.perf_counter()
+    status, job = request(
+        "POST",
+        "/api/jobs",
+        {"probe_id": body["probe_id"], "option_id": option, "options": {"items": wanted}},
+    )
+    if status != 202 or not isinstance(job, dict):
+        raise SystemExit(f"playlist job failed to start: {status} {job!r}")
+    fetched: dict[int, int] = {}
+    while True:
+        _, snap = request("GET", f"/api/jobs/{job['job_id']}")
+        for item in snap["items"]:
+            if item["state"] == "ready" and item["index"] not in fetched:
+                _, data = request("GET", f"/api/jobs/{job['job_id']}/items/{item['index']}/file")
+                fetched[item["index"]] = len(data) if isinstance(data, bytes) else 0
+        if snap["state"] in ("delivered", "error", "cancelled", "expired"):
+            break
+        time.sleep(0.2)
+    took = time.perf_counter() - start
+    time.sleep(1)
+    memory_sampler.stop()
+    disk_sampler.stop()
+    return {
+        "list_s": round(listed, 2),
+        "listed_items": body["playlist"]["count"],
+        "state": snap["state"],
+        "items": {
+            str(i["index"]): i["error"]["code"] if i["error"] else i["state"] for i in snap["items"]
+        },
+        "took_s": round(took, 1),
+        "largest_item_mib": round(max(fetched.values(), default=0) / MIB, 1),
+        "all_items_mib": round(sum(fetched.values()) / MIB, 1),
+        "jobs_disk_peak_mib": round(disk_sampler.max / MIB, 1),
+        "working_set_peak_mib": round(memory_sampler.max / MIB, 1),
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--container", default="lightweight-dlp-ldlp-1")
     parser.add_argument("--url", default=DEFAULT_URL)
     parser.add_argument("--option", default="a:mp3:320")
     parser.add_argument("--no-restart", action="store_true")
+    parser.add_argument("--playlist", help="also list this playlist and download --items")
+    parser.add_argument("--items", default="1-5", help="playlist items, like 1-5")
     args = parser.parse_args()
     c = args.container
     report: dict = {}
@@ -212,6 +273,10 @@ def main() -> None:
     }
     time.sleep(5)
     report["idle_after_job"] = memory(c)
+    if args.playlist:
+        report["playlist"] = run_playlist(c, args.playlist, args.items, args.option)
+        time.sleep(5)
+        report["idle_after_playlist"] = memory(c)
     report["processes"] = processes(c)
     image = docker("inspect", "-f", "{{.Image}}", c)
     size = int(docker("image", "inspect", "-f", "{{.Size}}", image))

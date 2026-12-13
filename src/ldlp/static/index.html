@@ -34,14 +34,24 @@
     <p id="link-status" class="meta link-status" aria-live="polite"></p>
   </form>
 
+  <section id="recent" class="recent" hidden aria-labelledby="recent-title">
+    <div class="recent-head">
+      <h2 id="recent-title" class="meta">Recent downloads</h2>
+      <button id="recent-clear" class="btn btn-ghost btn-small" type="button">Clear</button>
+    </div>
+    <ul id="recent-list" class="recent-list"></ul>
+  </section>
+
   <section id="ready" class="card stack" hidden aria-labelledby="media-title">
     <div class="media">
       <img id="thumb" class="thumb" width="128" height="72" alt="" loading="lazy" decoding="async">
       <div class="media-text">
         <h2 id="media-title" class="title"></h2>
         <p id="media-meta" class="meta"></p>
+        <p id="pl-hint" class="meta pl-hint" hidden><span id="pl-hint-text">Part of a playlist</span> — <button id="pl-open" class="link-btn" type="button">Download playlist instead</button></p>
       </div>
     </div>
+    <div id="pl" class="pl" hidden></div>
     <form id="format-form" class="stack">
       <fieldset class="seg">
         <legend class="sr-only">Download type</legend>
@@ -68,7 +78,7 @@
         <summary><svg class="icon chev" aria-hidden="true"><use href="#i-chevron"/></svg>More options<span id="opts-count" class="count"></span></summary>
         <div class="opts">
           <label class="check"><input id="o-tags" type="checkbox"><span>Cover art &amp; tags</span></label>
-          <fieldset class="opts-row">
+          <fieldset id="o-trim-row" class="opts-row">
             <legend>Trim</legend>
             <input id="o-start" class="input input-time" type="text" inputmode="numeric" autocomplete="off" placeholder="Start" aria-label="Trim start, like 1:30">
             <span aria-hidden="true">–</span>
@@ -117,6 +127,7 @@
       <p id="work-stats" class="meta"></p>
     </div>
     <p id="announce" class="sr-only" aria-live="polite"></p>
+    <ol id="items" class="items" aria-label="Playlist items" hidden></ol>
     <div class="actions">
       <button id="cancel" class="btn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>Cancel</button>
     </div>
@@ -126,6 +137,7 @@
     <div class="done-mark" aria-hidden="true"><svg class="icon"><use href="#i-check"/></svg></div>
     <h2 id="done-title" class="title">Download complete</h2>
     <p id="done-file" class="meta done-file"></p>
+    <ul id="done-failed" class="failed" aria-label="Items that failed" hidden></ul>
     <div><button id="again" class="btn btn-primary" type="button">Download another</button></div>
   </section>
 

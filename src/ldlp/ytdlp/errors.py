@@ -35,8 +35,18 @@ ERRORS: dict[str, tuple[int, str, str]] = {
     ),
     "playlist_unsupported": (
         422,
-        "Playlist links aren't supported yet.",
-        "Paste a link to a single video.",
+        "This link is a playlist, not a single video.",
+        "Paste the link in the link box to see the playlist's items.",
+    ),
+    "playlist_failed": (
+        422,
+        "None of the playlist's items could be downloaded.",
+        "Open Details to see why each one failed.",
+    ),
+    "zip_busy": (
+        409,
+        "The ZIP is already being downloaded.",
+        "Wait for that download to finish.",
     ),
     "unavailable": (422, "This video isn't available.", "It may have been removed or blocked."),
     "private": (422, "This video is private.", "Only the uploader can see it."),

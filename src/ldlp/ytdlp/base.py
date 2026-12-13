@@ -1,7 +1,17 @@
-"""Base ``YoutubeDL`` parameters and the logger adapter shared by probes and jobs."""
+"""Base ``YoutubeDL`` parameters and the logger adapter shared by probes and jobs.
 
+Importing this module also turns on yt-dlp's cache of YouTube's *preprocessed player* for the
+JavaScript challenge solver (ADR-0012): without it every solve parses the whole player in Deno
+(~370 MB, ~6 s); with it only the first solve per player version does (~127 MB, ~3 s after).
+The janitor keeps the newest :data:`PLAYER_CACHE_KEEP` cached players.
+"""
+
+import ctypes
+import ctypes.util
+import functools
 import logging
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +25,67 @@ POT_EXTRACTOR = "youtubepot-bgutilhttp"
 _MAX_WARNINGS = 5
 _MAX_WARNING_LEN = 300
 _PREFIX = re.compile(r"^(?:WARNING|ERROR):\s*")
+PLAYER_CACHE_DIR = "challenge-solver"  # yt-dlp's cache section for the solver
+PLAYER_CACHE_KEEP = 2  # ~5 MB each; YouTube rotates its player every few days
+
+
+def enable_player_cache() -> bool:
+    """Let yt-dlp keep YouTube's preprocessed player in its cache folder (off upstream only
+    because yt-dlp never deletes old ones; :func:`prune_player_cache` does). ``False`` when this
+    yt-dlp version has no such switch: then nothing changes."""
+    try:
+        from yt_dlp.extractor.youtube.jsc._builtin.ejs import EJSBaseJCP
+    except ImportError:
+        return False
+    if not hasattr(EJSBaseJCP, "_ENABLE_PREPROCESSED_PLAYER_CACHE"):
+        return False
+    EJSBaseJCP._ENABLE_PREPROCESSED_PLAYER_CACHE = True
+    return True
+
+
+def prune_player_cache(settings: Settings, keep: int = PLAYER_CACHE_KEEP) -> int:
+    """Delete all but the newest ``keep`` cached players; returns how many went."""
+    folder = cache_dir(settings) / PLAYER_CACHE_DIR
+    try:
+        players = sorted(
+            (p for p in folder.glob("player*") if p.is_file()),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+    except OSError:
+        return 0
+    removed = 0
+    for old in players[keep:]:
+        try:
+            old.unlink()
+            removed += 1
+        except OSError:
+            pass
+    return removed
+
+
+PLAYER_CACHE = enable_player_cache()
+
+
+@functools.cache
+def _malloc_trim():
+    if not sys.platform.startswith("linux"):
+        return None
+    try:
+        return ctypes.CDLL(ctypes.util.find_library("c") or "libc.so.6").malloc_trim
+    except OSError, AttributeError:
+        return None  # not glibc (musl has no malloc_trim)
+
+
+def release_memory() -> None:
+    """Give memory freed by an extraction back to the system (glibc only; a no-op elsewhere).
+
+    An extraction handles a few large strings (the page, YouTube's ~5 MB cached player); glibc
+    keeps such freed blocks in the heap, which kept the idle server ~10 MB larger after a probe.
+    """
+    trim = _malloc_trim()
+    if trim is not None:
+        trim(0)
 
 
 class CollectingLogger:

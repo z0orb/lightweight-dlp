@@ -33,8 +33,9 @@ onChange((next) => ui.show(next));
 
 let probeSeq = 0;
 let probeAbort = null;
+let pl = null; // playlist.js, loaded with the first playlist (Phase 7)
 
-async function startProbe(text) {
+async function startProbe(text, playlist = false) {
   text = text.trim();
   if (!text || isBusy()) return;
   probeAbort?.abort();
@@ -45,21 +46,24 @@ async function startProbe(text) {
   el.url.value = text;
   ui.clearLog();
   if (!go('probing')) return;
-  ui.linkStatus('probing');
-  ui.log(`Getting video info: ${text}`);
+  const listOnly = /[?&]list=/.test(text) && !/[?&]v=|youtu\.be\//.test(text);
+  ui.linkStatus('probing', playlist || listOnly ? 'Getting the playlist…' : null);
+  ui.log(`Getting ${playlist ? 'playlist' : 'video'} info: ${text}`);
   try {
-    const probe = await api.probe(text, null, probeAbort.signal);
+    const probe = await api.probe(text, null, probeAbort.signal, playlist);
+    if (probe.kind === 'playlist') pl ??= await import('./playlist.js');
     if (seq !== probeSeq) return;
     showProbe(probe);
   } catch (err) {
     if (err.name === 'AbortError' || seq !== probeSeq) return;
     ui.linkStatus(null);
-    fail(err, err.code === 'invalid_url' ? () => (el.url.focus(), el.url.select()) : () => startProbe(ctx.text));
+    fail(err, err.code === 'invalid_url' ? () => (el.url.focus(), el.url.select()) : () => startProbe(ctx.text, playlist));
   }
 }
 
 function showProbe(probe) {
   ctx.probe = probe;
+  const list = probe.kind === 'playlist' ? probe.playlist : null;
   const prefs = loadPrefs();
   ctx.container = probe.containers.includes(prefs.container) ? prefs.container : probe.containers[0];
   ctx.selected = { audio: pickAudio(probe.audio, prefs.audio), video: null };
@@ -67,12 +71,19 @@ function showProbe(probe) {
   ctx.type = wanted;
 
   const cleaned = probe.canonical_url !== ctx.text;
-  ui.linkStatus('ok', cleaned ? 'Cleaned:' : 'Link:', ui.shortLink(probe.canonical_url));
-  if (cleaned) el.linkStatus.lastChild.append(' (removed playlist & tracking parts)');
-  ui.media(probe.meta);
+  ui.linkStatus('ok', list ? 'Playlist:' : cleaned ? 'Cleaned:' : 'Link:', ui.shortLink(probe.canonical_url));
+  if (cleaned && !list) el.linkStatus.lastChild.append(' (removed playlist & tracking parts)');
+  ui.media(probe.meta, list ? `${list.count} item${list.count === 1 ? '' : 's'}` : null);
+  const hint = probe.playlist_hint;
+  el.plHint.hidden = !hint;
+  el.plHintText.textContent = hint?.is_mix ? 'Part of an auto-generated mix' : 'Part of a playlist';
+  el.plOpen.textContent = hint?.is_mix ? 'Download the mix instead (~50 items)' : 'Download playlist instead';
+  el.pl.hidden = !list;
+  if (list) pl.render(probe, () => state() === 'ready' && renderFormats());
   ui.languages(probe.languages, probe.lang);
-  more.clearTrim();
-  ui.log(`Found “${probe.meta.title}” — ${probe.audio.length} audio and ${probe.video.length} video options`);
+  more.clearTrim(!!list);
+  if (list) ui.log(`Found the playlist “${probe.meta.title}” — ${list.count} items`);
+  else ui.log(`Found “${probe.meta.title}” — ${probe.audio.length} audio and ${probe.video.length} video options`);
   for (const warning of probe.warnings) ui.log(warning, 'warning');
 
   go('ready');
@@ -87,6 +98,12 @@ function pickAudio(options, kind) {
 
 /** The rows for the current type; video rows adapted to the chosen container. */
 function currentOptions() {
+  const rows = adaptRows();
+  // A playlist's sizes cover the selected items.
+  return ctx.probe.kind === 'playlist' ? rows.map((row) => ({ ...row, size: pl.estimate(row) })) : rows;
+}
+
+function adaptRows() {
   if (ctx.type === 'audio') return ctx.probe.audio;
   return ctx.probe.video.map((row) => {
     if (ctx.container === 'mp4' || !row.alt || row.id.startsWith('v:best:')) return row;
@@ -120,6 +137,13 @@ const selectedOption = () => currentOptions().find((o) => o.id === ctx.selected[
 function labelDownload() {
   if (!ctx.probe || !['ready', 'error'].includes(state())) return;
   const option = selectedOption();
+  if (ctx.probe.kind === 'playlist') {
+    const n = pl.count();
+    const bytes = pl.estimate(option);
+    el.downloadText.textContent = `Download ${n} item${n === 1 ? '' : 's'}${bytes ? ` · ~${ui.size(bytes)}` : ''}`;
+    el.download.disabled = !option || !n;
+    return;
+  }
   const f = more.sizeFactor(ctx.probe.meta.duration);
   ui.downloadLabel(ctx.type, option && f < 1 && option.size != null ? { ...option, size: option.size * f, size_estimated: true } : option);
 }
@@ -157,9 +181,13 @@ async function startDownload() {
     extra.focus.focus();
     return;
   }
+  if (ctx.probe.kind === 'playlist') {
+    pl.download(option, extra, hooks); // opens the folder picker first, inside this click
+    return;
+  }
   const ext = more.ext(option.ext); // "zip" for several files; null when only the server knows
   const run = ++ctx.run;
-  savePrefs({ ...(ctx.type === 'audio' ? { type: 'audio', audio: audioKind(option) } : { type: 'video', container: ctx.container }), ...more.prefs() });
+  remember(option);
   Object.assign(ctx, { option, job: null, handle: null, stream: null, mode: save.canPick() && ext ? 'picker' : 'fallback' });
 
   if (ctx.mode === 'picker') {
@@ -320,12 +348,51 @@ async function transfer(ready) {
   }
 }
 
-function finish(name, bytes) {
+/** Remember the choices for next time (saved when a download starts). */
+function remember(option) {
+  savePrefs({ ...(ctx.type === 'audio' ? { type: 'audio', audio: audioKind(option) } : { type: 'video', container: ctx.container }), ...more.prefs() });
+}
+
+function finish(name, bytes, what) {
   stopJob();
   ui.done(name, bytes);
   ui.log(`Saved: ${name}`);
+  addRecent({
+    title: ctx.probe.meta.title || ctx.probe.canonical_url,
+    label: [ctx.option?.label, what].filter(Boolean).join(' · '),
+    url: ctx.probe.canonical_url,
+    playlist: ctx.probe.kind === 'playlist',
+    type: ctx.type,
+    at: Date.now(),
+  });
   go('done');
   el.again.focus();
+}
+
+// What playlist.js needs from here.
+const hooks = { ctx, remember, finish, backToReady: () => backToReady(), failJob: (err) => failJob(err) };
+
+// --- recent downloads (Phase 7): the last 10, kept in this browser ---------------------------------
+
+const RECENT = 'ldlp:recent';
+
+function recentList() {
+  try {
+    const list = JSON.parse(localStorage.getItem(RECENT) || '[]');
+    return Array.isArray(list) ? list.filter((e) => e && typeof e.url === 'string').slice(0, 10) : [];
+  } catch {
+    return [];
+  }
+}
+
+function addRecent(entry) {
+  const list = [entry, ...recentList().filter((e) => e.url !== entry.url || !!e.playlist !== entry.playlist)].slice(0, 10);
+  try {
+    localStorage.setItem(RECENT, JSON.stringify(list));
+  } catch {
+    // storage disabled
+  }
+  ui.recent(list);
 }
 
 function stopJob() {
@@ -474,6 +541,22 @@ function boot() {
   el.lang.addEventListener('change', () => changeLang(el.lang.value));
 
   el.cancel.addEventListener('click', cancelJob);
+  el.plOpen.addEventListener('click', () => startProbe(ctx.text, true));
+  ui.recent(recentList());
+  el.recentList.addEventListener('click', (e) => {
+    const entry = recentList()[e.target.closest('[data-i]')?.dataset.i];
+    if (entry) startProbe(entry.url, entry.playlist);
+  });
+  el.recentClear.addEventListener('click', () => {
+    try {
+      localStorage.removeItem(RECENT);
+    } catch {
+      // storage disabled
+    }
+    ui.recent([]);
+    ui.show(state());
+    el.url.focus();
+  });
   el.again.addEventListener('click', reset);
   el.retry.addEventListener('click', () => retryAction?.());
   el.copyLog.addEventListener('click', () => ui.copyLog(el.copyLog));

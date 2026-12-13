@@ -1,7 +1,8 @@
 """Link cleanup: turn a pasted link into the plain URL yt-dlp should see (FR-02).
 
 Pure functions, no I/O. YouTube links become ``https://www.youtube.com/watch?v=<id>``; a ``list=``
-parameter is kept aside as a playlist hint. Other sites pass through trimmed (http/https only).
+parameter is kept aside as a playlist hint (``playlist_url`` lists it, Phase 7). Other sites pass
+through trimmed (http/https only).
 """
 
 import re
@@ -64,6 +65,19 @@ class NormalizedUrl:
     def is_playlist_only(self) -> bool:
         """A playlist link with no video in it (``/playlist?list=…``)."""
         return self.playlist_id is not None and self.video_id is None
+
+    @property
+    def playlist_url(self) -> str | None:
+        """The link that lists the playlist (Phase 7), or ``None`` without one.
+
+        Auto-generated mixes (``RD…``) only exist next to their seed video, so they keep the
+        ``watch?v=…&list=…`` form; ``/playlist?list=RD…`` is "unviewable" on YouTube.
+        """
+        if not self.playlist_id:
+            return None
+        if self.is_mix and self.video_id:
+            return f"https://www.youtube.com/watch?v={self.video_id}&list={self.playlist_id}"
+        return f"https://www.youtube.com/playlist?list={self.playlist_id}"
 
 
 def normalize(url: str) -> NormalizedUrl:
