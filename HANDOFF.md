@@ -15,19 +15,86 @@ did, what it left open, and what the next session needs to know.
 
 | | |
 |---|---|
-| Last session | Session 5 — 2026-12-13 (Phase 4) |
+| Last session | Session 6 — 2026-12-13 (Phase 5) |
 | Branch | `main`, clean, pushed to `origin` (`git@github.com:z0orb/lightweight-dlp.git`) with tags `v0.1.0`, `v0.2.0`. Every session ends with a push (CLAUDE.md hard rule 6) |
 | Repository | <https://github.com/z0orb/lightweight-dlp> — public, MIT license |
-| Phases done | Phase 0–4 (`v0.1.0` after 3, `v0.2.0` after 4) |
-| **Next** | **Phase 5 — YouTube resilience & yt-dlp maintenance** → `docs/spec/phases/phase-5.md` |
-| How the tool runs | **Daily use: Docker Desktop**, container `lightweight-dlp-ldlp-1` (compose project `lightweight-dlp`), at <http://127.0.0.1:8000>. Start/stop with Docker Desktop's buttons or `docker compose -f deploy/compose.yaml up -d` / `down`. It is running now. Dev server (`uv run python -m ldlp serve --reload`) uses the same port: stop the container first |
+| Phases done | Phase 0–5 (`v0.1.0` after 3, `v0.2.0` after 4; no tag for 5) |
+| **Next** | **Phase 6 — Advanced options (full yt-dlp coverage)** → `docs/spec/phases/phase-6.md` |
+| How the tool runs | **Daily use: Docker Desktop**, container `lightweight-dlp-ldlp-1` (compose project `lightweight-dlp`), at <http://127.0.0.1:8000>. Start/stop with Docker Desktop's buttons or `docker compose -f deploy/compose.yaml up -d` / `down`. It is running now, rebuilt with Phase 5, **yt-dlp 2026.12.12 from `/data/pylib`** (in-app update; Settings → Reset goes back to the image's 2026.12.06). No cookies, no proxy, `pot` profile off. Dev server (`uv run python -m ldlp serve --reload`) uses the same port: stop the container first |
 | Dev environment | Windows 11, uv 0.13.13, Python 3.14.10 (uv-managed, outside AppData), Deno 2.9.9, ffmpeg 9.1 (both on PATH), yt-dlp 2026.12.06, Docker Desktop 29.10.1 (WSL2, cgroup v2), Thorium installed, Firefox not installed |
-| Open checks | (1) Thorium's real save dialog against the container. (2) Docker Desktop "Start when you sign in" is **off**: the owner turns it on, then the reboot check. See Session 5 → Left open |
+| Open checks | (1) Thorium's real save dialog against the container. (2) Docker Desktop "Start when you sign in" is **off**: the owner turns it on, then the reboot check. (3) Real cookies from a throwaway account (age-restricted video). See Session 6 → Left open |
 | Blockers | None |
 
 ---
 
 ## Sessions (newest first)
+
+### Session 6 — 2026-12-13 — Phase 5 (YouTube resilience & yt-dlp maintenance)
+
+**Goal:** implement Phase 5 per `docs/spec/phases/phase-5.md`: a Settings dialog with versions,
+in-app yt-dlp updates (stable/nightly, reset), cookies, proxy, and an optional PO-token provider.
+
+**What was done**
+1. **Built on `phase/5-resilience`**, merged with `--no-ff` (no tag; next is `v1.0.0` after 7):
+   - `usersettings.py` (`settings.json`, 0600, env wins), `system.py` (SystemService: versions,
+     daily PyPI check, updater run + restart, cookies, proxy), `web/system.py` (8 routes),
+     `pylib.py` (staged `pylib.next` / reset marker, applied at startup), `restart.py` (exit 3).
+   - `ytdlp/update.py` (version keys, PyPI, pip command, staged-version check), `ytdlp/cookies.py`
+     (Netscape validation + yt-dlp jar load, 0600/0700), `ytdlp/proxy.py` (check, mask, test via
+     yt-dlp's networking); `base.py` adds the PO-token `extractor_args`.
+   - `__main__.py`: applies a staged update, adds the plugin folder with `LDLP_POT_PROVIDER_URL`,
+     runs `uvicorn.Server` itself and returns 3 after an update. New `LDLP_AUTO_RESTART`.
+   - UI: ⚙ Settings button (+ dot when an update is out), `static/js/settings.js` (lazy-loaded
+     modal dialog), error buttons "Open cookie/proxy settings".
+   - Deploy: plugin wheel (SHA-256 pinned) unpacked to `/app/yt-dlp-plugins`, compose
+     `LDLP_AUTO_RESTART=true`, `pot-provider` service in profile `pot`, `deploy/.env.example`.
+   - ADR-0011 (PO-token plugin); specs 01–05 and `phase-5.md` updated; `docs/perf.md` Phase 5.
+2. **Verified in the container** (built-in browser + API): nightly → stable → reset → stable, live
+   log, automatic restart, exit code 3; cookies rejected/accepted/used/deleted, mode 600; proxy
+   applied to probe and download (logging test proxy), Test ok/fail; `pot` profile → verbose log
+   lists `bgutil:http-2.0.2 (external)`; dialog at desktop and 360 px, dark and light, keyboard.
+3. **Tests:** 636 unit (108 new) + 4 integration. Budgets: idle 67.6 MB, job peak 164 MB, first
+   load 18.8 KB.
+
+**Commits:** `356b42f` feat(ytdlp): add version check and staged installs for yt-dlp updates ·
+`f40835f` feat(ytdlp): add managed cookies file · `ca3ab42` feat(ytdlp): add proxy check and
+po-token extractor args · `5383776` feat(core): apply staged yt-dlp updates at startup and exit 3
+to restart · `092bf65` feat(api): add system info, settings, cookies and updater endpoints ·
+`712cbff` feat(ui): add settings dialog and links from errors · `b80b3af` build(deploy): add
+po-token plugin and optional provider profile · `35f6be1` fix(ytdlp): compare nightly versions
+without the dev suffix · `b0233ba` fix(core): exit with code 3 after an update instead of dying by
+sigterm · `24538ef` docs(spec): record settings and updater details from phase 5 · `7936aef` perf:
+record memory after the in-app yt-dlp update · `5f94174` docs: describe updates, cookies and proxy
+in the readme · `9081880` docs: record phase 5 results · `db6a35e` merge · plus this handoff commit.
+
+**Decisions by the user:** none.
+
+**Gotchas found**
+- **uvicorn re-raises a caught SIGTERM** after its graceful shutdown, so a self-sent signal ends the
+  process with 143, never with the app's own exit code. Stop it through `Server.should_exit`.
+- **An installed nightly reports `2026.12.12.235104`**, PyPI lists `2026.12.12.235104.dev0`:
+  compare numerically; the channel is `yt_dlp.version.CHANNEL`.
+- uv's venv has **no pip**; the image's (and uv-managed Windows) base interpreter has pip 26.3.
+  `sys._base_executable` finds it.
+- `/tmp` is a 64 MB tmpfs that counts as memory: pip's `TMPDIR` points into the volume.
+- yt-dlp writes refreshed cookies back into the cookies file after every run (mode is kept).
+- `docker events --since … --until 0s --filter event=die --format '{{index .Actor.Attributes
+  "exitCode"}}'` shows past exit codes; `.State.ExitCode` only the current run's.
+- A compose service in a profile isn't stopped by `up -d` without the profile:
+  `docker compose -f deploy/compose.yaml --profile pot rm -sf pot-provider`.
+- The PyPI project JSON for yt-dlp is ~1.3 MB (280 KB gzipped); fetched at most daily.
+
+**Left open**
+- **Thorium save dialog** (from Phases 3–4): open <http://127.0.0.1:8000> in Thorium, paste a link,
+  press Download; the save dialog should appear at once.
+- **Docker Desktop autostart** is still off (owner's setting), so the reboot check is open too.
+- Real cookies from a throwaway account weren't tried (only synthetic files); age-restricted videos
+  are untested end to end.
+- Not done: nothing else in Phase 5's scope.
+
+**Next session:** open a session in `C:\Projects\Lightweight-dlp\lightweight-dlp` and prompt
+*"Implement Phase 6 per docs/spec/phases/phase-6.md"*. Read the Phase 5 notes in `docs/progress.md`
+first (`--cookies`/`--proxy` in the option guard, the catalog's version key, `pylib` shadowing).
 
 ### Session 5 — 2026-12-13 — Phase 4 (container & local deployment, `v0.2.0`)
 
