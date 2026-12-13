@@ -241,6 +241,44 @@ summary:hover { color: var(--text); }
 details[open] > summary .chev { transform: rotate(90deg); }
 .more[open] > summary { margin-bottom: 6px; }
 
+/* more options (Phase 6) */
+.count { color: var(--accent); }
+#opts { margin-top: -10px; }
+.opts { display: flex; flex-direction: column; gap: 12px; padding: 4px 0 8px 22px; font-size: 14px; }
+.opts-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.opts-row > legend, .opts-row > label { float: left; margin-right: 4px; color: var(--muted); }
+.opts .input { flex: 1 1 160px; }
+.opts .input-time { flex: 0 1 96px; }
+.opts .input-short { flex: 0 1 120px; }
+.check { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
+.check input { width: 18px; height: 18px; margin: 2px 0 0; flex: none; accent-color: var(--accent); }
+.is-error { color: var(--danger); }
+
+/* all yt-dlp options dialog (Phase 6) */
+.dialog-wide { max-width: 760px; }
+.dialog .check { font-size: 14px; }
+.stack-s > .input { flex: none; }
+.raw { width: 100%; min-height: 64px; padding: 8px 12px; resize: vertical; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.chip { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; padding-left: 10px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px; }
+.chip code { font: 13px var(--mono); overflow-wrap: anywhere; }
+.chip .btn { min-height: 28px; padding: 0 6px; border-radius: 999px; }
+.chip.is-error { border-color: var(--danger); }
+.problems { margin: 0; padding-left: 18px; font-size: 13px; }
+.problems .is-warn { color: var(--warning); }
+.problems code, .cat-flags code { font-family: var(--mono); }
+.cat { display: flex; flex-direction: column; gap: 16px; }
+.cat-list { display: flex; flex-direction: column; margin: 8px 0 0; padding: 0; list-style: none; }
+.cat-item { display: flex; flex-direction: column; gap: 4px; padding: 10px 0; border-top: 1px solid var(--border); }
+/* rows outside the view skip layout: showing all 323 again stays within a frame */
+.cat-item { content-visibility: auto; contain-intrinsic-size: auto 110px; }
+.cat-flags { font-size: 14px; overflow-wrap: anywhere; }
+.cat-help { overflow-wrap: anywhere; }
+.cat-item .input { flex: 1 1 140px; min-height: 32px; font-size: 13px; }
+.cat-item select { min-height: 32px; }
+.is-denied .cat-flags { color: var(--muted); }
+.reason { font-style: italic; }
+
 /* buttons */
 .btn {
   display: inline-flex;

@@ -65,6 +65,8 @@ def test_probe_response_shape():
         "channel": "Nils Brown Music",
         "duration": 119,
         "thumbnail": "https://i.ytimg.com/vi/FUyIG3jXTwg/mqdefault.jpg",
+        "artist": None,
+        "track": None,
     }
     assert body["warnings"] == ["a warning"]
     assert body["audio"][0]["best"] is True

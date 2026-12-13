@@ -12,6 +12,7 @@
   <link rel="modulepreload" href="/static/js/api.js">
   <link rel="modulepreload" href="/static/js/ui.js">
   <link rel="modulepreload" href="/static/js/save.js">
+  <link rel="modulepreload" href="/static/js/more.js">
   <script type="module" src="/static/js/main.js"></script>
 </head>
 <body>
@@ -63,6 +64,44 @@
           <div id="rows-more" class="rows"></div>
         </details>
       </fieldset>
+      <details id="opts" class="more">
+        <summary><svg class="icon chev" aria-hidden="true"><use href="#i-chevron"/></svg>More options<span id="opts-count" class="count"></span></summary>
+        <div class="opts">
+          <label class="check"><input id="o-tags" type="checkbox"><span>Cover art &amp; tags</span></label>
+          <fieldset class="opts-row">
+            <legend>Trim</legend>
+            <input id="o-start" class="input input-time" type="text" inputmode="numeric" autocomplete="off" placeholder="Start" aria-label="Trim start, like 1:30">
+            <span aria-hidden="true">–</span>
+            <input id="o-end" class="input input-time" type="text" inputmode="numeric" autocomplete="off" placeholder="End" aria-label="Trim end, like 3:45">
+            <span id="o-trim-msg" class="meta note"></span>
+          </fieldset>
+          <label class="check"><input id="o-sponsor" type="checkbox"><span>Remove non-music parts <span class="meta">— sponsors, intros, outros, self-promotion (SponsorBlock)</span></span></label>
+          <div class="opts-row">
+            <label for="o-name">File name</label>
+            <select id="o-name">
+              <option value="">Title</option>
+              <option value="artist">Artist - Title</option>
+              <option value="channel">Channel - Title</option>
+              <option value="custom">Custom…</option>
+            </select>
+            <input id="o-tpl" class="input" type="text" autocomplete="off" spellcheck="false" placeholder="%(uploader)s - %(title)s" aria-label="File name template (yt-dlp output template)" hidden>
+          </div>
+          <div id="o-subs-row" class="opts-row">
+            <label for="o-subs">Subtitles</label>
+            <select id="o-subs">
+              <option value="">None</option>
+              <option value="embed">In the video</option>
+              <option value="file">As separate files (ZIP)</option>
+            </select>
+            <input id="o-langs" class="input input-short" type="text" autocomplete="off" spellcheck="false" value="en" aria-label="Subtitle languages, like en, de" hidden>
+          </div>
+          <label class="check"><input id="o-split" type="checkbox"><span>Split by chapters <span class="meta">— one file per chapter, as a ZIP</span></span></label>
+          <div class="opts-row">
+            <button id="all-opts" class="btn btn-small" type="button" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-gear"/></svg>All yt-dlp options…</button>
+            <span id="all-opts-count" class="meta"></span>
+          </div>
+        </div>
+      </details>
       <button id="download" class="btn btn-primary btn-block" type="submit">
         <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span id="download-text">Download</span>
       </button>
