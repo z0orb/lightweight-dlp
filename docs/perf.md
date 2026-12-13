@@ -34,6 +34,26 @@ the budgets are checked against the working set (spec updated in Phase 4).
 Don't use `memory.reclaim` to strip the page cache: it pushes the app's own memory into swap too
 (anon fell from 65 MB to 0.3 MB in a test), so the result is meaningless.
 
+## Phase 5 — after the in-app update (2026-12-13)
+
+One run, same setup as Phase 4, after Phase 5's server code (Settings service) and with yt-dlp
+**2026.12.12** loaded from `/data/pylib` by the in-app updater (no PO-token provider).
+
+| Measure | Value | Budget |
+|---|---|---|
+| **Idle after one probe, working set** (NFR-P1) | **67.6 MB** (`docker stats` 65.3 MiB) | ≤ 80 MB ✅ |
+| **Job peak, working set** (`a:mp3:320`, NFR-P2) | **164.2 MB**, no OOM kill | ≤ 300 MB ✅ |
+| Idle after the job | 122.9 MB (forkserver + resource tracker, as in Phase 4) | — |
+| Cold probe (first in the process / another video) | 6.8 s / 5.9 s | — |
+| Cached probe | 3.9 ms | < 50 ms ✅ |
+| Job: created → running / → ready | 0.1 s / 9.7 s | — |
+
+Optional PO-token provider (`pot` profile, ADR-0011): its container idles at **84 MiB**
+(`docker stats`), on top of the app.
+
+The update itself: pip installs `yt-dlp[default]` (11 packages, ~9 MB of wheels) in ~25–30 s in
+the container; with the restart the switch takes ~40 s in total.
+
 ## Phase 4 — local container (2026-12-13)
 
 Setup: Docker Desktop 29.10.1 on Windows 11 (WSL2 kernel 6.18, cgroup v2), compose limits
